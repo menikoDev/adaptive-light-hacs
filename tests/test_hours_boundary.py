@@ -17,13 +17,14 @@ class Clock:
     """Runs timers in order and moves both clocks to each one."""
 
     def __init__(self, home, start=START):
-        self.home, self.start, self.timers = home, start, []
+        self.home, self.start, self.timers, self.made = home, start, [], 0
 
     def local(self):
         return self.start + timedelta(seconds=self.home.t)
 
     def call_later(self, _hass, delay, action):
-        item = (self.home.t + delay, len(self.timers), action)
+        self.made += 1
+        item = (self.home.t + delay, self.made, action)
         self.timers.append(item)
         return lambda: self.timers.remove(item) if item in self.timers else None
 
@@ -198,3 +199,172 @@ def test_a_zone_that_is_always_active_sets_no_timer(clock, hours):
     _room(clock, presence="off")
     mgr = _mgr(clock, **hours)
     assert mgr._pending_delay("desk") is None
+
+
+DAY = [{"start": "09:00", "end": "15:00"}]
+
+
+class House:
+    """One or more zones, each its own entry, with the lamps following the calls."""
+
+    def __init__(self, clock, **zones):
+        self.clock, self.home = clock, clock.home
+        self.mgrs = {key: _mgr(clock, key=key, name=key, **extra) for key, extra in zones.items()}
+        self.home.data = {DOMAIN: self.mgrs}
+        call = self.home.services.async_call
+
+        async def follow(domain, service, data, **kwargs):
+            await call(domain, service, data, **kwargs)
+            if domain == "light":
+                for entity in data["entity_id"]:
+                    self._lamp(entity, service.removeprefix("turn_"), True)
+
+        self.home.services.async_call = follow
+
+    def _lamp(self, entity, state, ours):
+        self.home.states.set(entity, state)
+        for mgr in self.mgrs.values():
+            mgr.note_lamp_change(entity, state, caused_by_us=ours)
+
+    def by_hand(self, state):
+        self._lamp("light.desk", state, None)
+
+    @property
+    def lamp(self):
+        return self.home.states.get("light.desk").state
+
+    async def start(self):
+        for mgr in self.mgrs.values():
+            await mgr.async_start()
+
+    async def sensor(self, entity, state):
+        self.home.states.set(entity, state)
+        for mgr in self.mgrs.values():
+            for zone, spec in mgr.cfg.zones.items():
+                if entity in spec["presence"]:
+                    await mgr.apply(zone)
+                    mgr._arm(zone)
+
+
+def test_after_the_hours_end_the_lamp_stays_for_people_and_goes_off_after_them(clock):
+    _room(clock)
+    house = House(clock, desk={"active_windows": DAY})
+
+    async def go():
+        await house.start()
+        await clock.run_until(_at(17, 0))
+        assert house.lamp == "on"
+        await house.sensor("binary_sensor.p", "off")
+        await clock.run_until(_at(17, 0, 20))
+        assert house.lamp == "on"
+        await house.sensor("binary_sensor.p", "on")
+        await clock.run_until(_at(18, 0))
+        assert house.lamp == "on"
+        await house.sensor("binary_sensor.p", "off")
+        await clock.run_until(_at(18, 0, 29))
+        assert house.lamp == "on"
+        await clock.run_until(_at(18, 0, 31))
+        assert house.lamp == "off"
+        assert house.mgrs["desk"].manual_off == set()
+        await house.sensor("binary_sensor.p", "on")
+        await clock.run_until(_at(8, 59, day=21))
+        assert house.lamp == "off"
+        await clock.run_until(_at(9, 0, 1, day=21))
+        assert house.lamp == "on"
+
+    asyncio.run(go())
+
+
+def test_a_timeout_running_when_the_hours_end_still_finishes(clock):
+    _room(clock)
+    house = House(clock, desk={"active_windows": DAY})
+
+    async def go():
+        await house.start()
+        await clock.run_until(_at(14, 59, 45))
+        await house.sensor("binary_sensor.p", "off")
+        await clock.run_until(_at(15, 0, 14))
+        assert house.lamp == "on"
+        await clock.run_until(_at(15, 0, 16))
+        assert house.lamp == "off"
+
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("lit_at_the_end", [True, False])
+def test_a_lamp_switched_on_by_hand_after_the_hours_is_left_alone(clock, lit_at_the_end):
+    _room(clock, presence="on" if lit_at_the_end else "off")
+    house = House(clock, desk={"active_windows": DAY})
+
+    async def go():
+        await house.start()
+        await clock.run_until(_at(16, 0))
+        assert house.lamp == ("on" if lit_at_the_end else "off")
+        if lit_at_the_end:
+            house.by_hand("off")
+        house.by_hand("on")
+        await house.sensor("binary_sensor.p", "on")
+        await house.sensor("binary_sensor.p", "off")
+        await clock.run_until(_at(20, 0))
+        assert house.lamp == "on"
+
+    asyncio.run(go())
+
+
+def test_a_shared_lamp_is_left_to_the_zone_that_took_it(clock):
+    _room(clock)
+    clock.home.states.set("binary_sensor.q", "on")
+    house = House(
+        clock,
+        desk={"active_windows": DAY, "priority": 5},
+        room={"active_hours": False, "presence": ["binary_sensor.q"]},
+    )
+
+    async def go():
+        await house.start()
+        await clock.run_until(_at(16, 0))
+        await house.sensor("binary_sensor.p", "off")
+        await clock.run_until(_at(17, 0))
+        assert house.lamp == "on"
+        await house.sensor("binary_sensor.q", "off")
+        await clock.run_until(_at(17, 1))
+        assert house.lamp == "off"
+
+    asyncio.run(go())
+
+
+def test_two_ended_zones_wait_for_the_last_person(clock):
+    _room(clock)
+    clock.home.states.set("binary_sensor.q", "on")
+    house = House(
+        clock,
+        desk={"active_windows": DAY, "priority": 5},
+        room={"active_windows": DAY, "presence": ["binary_sensor.q"]},
+    )
+
+    async def go():
+        await house.start()
+        await clock.run_until(_at(16, 0))
+        await house.sensor("binary_sensor.p", "off")
+        await clock.run_until(_at(17, 0))
+        assert house.lamp == "on"
+        await house.sensor("binary_sensor.q", "off")
+        await clock.run_until(_at(17, 1))
+        assert house.lamp == "off"
+
+    asyncio.run(go())
+
+
+def test_a_paused_zone_does_not_switch_the_lamp_off_after_its_hours(clock):
+    _room(clock)
+    house = House(clock, desk={"active_windows": DAY})
+
+    async def go():
+        await house.start()
+        await clock.run_until(_at(16, 0))
+        house.mgrs["desk"].set_enabled("desk", False)
+        await house.sensor("binary_sensor.p", "off")
+        await clock.run_until(_at(17, 0))
+        assert house.lamp == "on"
+
+    asyncio.run(go())

@@ -64,6 +64,8 @@ An unchecked box sends nothing.
 
 The Use these hours switch is off by default, so the zone stays active. On, the zone turns lamps on and takes shared lamps when the current time falls in any window. Each window is a numbered group, Group 1 and Group 2, with From and To time fields, the same kind as Night from and Night until. Fill the next empty group to add a window. Leave both times empty to skip that group. Saved groups are ordered by start time, so an overnight window such as 22:00 to 06:00 follows its start. No groups filled means always active. Off ignores every group. A zone saved as `09:00-12:00` still loads.
 
+The zone wakes at the start of a window, so a lamp does not wait for the next sensor event. When a window ends, a lamp that is lit stays on while somebody is in the zone and goes off after the usual off timeout. A shared lamp goes to the other zone instead. A lamp switched on after the window ended is left alone.
+
 ![Active hours from 3:00 PM until 10:00 AM](docs/images/active-hours.png)
 
 The shot is an older form, one From and Until that cross midnight. The current form is the switch plus Group 1, Group 2, and so on.

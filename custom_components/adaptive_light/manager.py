@@ -53,6 +53,9 @@ class AdaptiveLightManager:
         self._block_logged: set[str] = set()
         self._lux_hold: set[str] = set()
         self._released: set[str] = set()
+        # Zones seen inside their hours, and the lamps still lit when those hours ended.
+        self._in_hours: set[str] = set()
+        self._leftover: dict[str, set[str]] = {}
         self._apply_stack: set[str] = set()
         self._again: set[str] = set()
         self._hold_sent: dict[str, float] = {}
@@ -204,9 +207,11 @@ class AdaptiveLightManager:
         if not self._in_active_hours(spec):
             # Outside its hours the zone does not turn lamps on. Ownership is refused
             # in _owner_of, so a shared lamp goes to a zone that is inside its hours.
-            self._log_decision(zone, "wait", "outside-hours")
+            command = await self._after_hours(zone, spec)
             self._notify()
-            return "wait"
+            return command
+        self._in_hours.add(zone)
+        self._leftover.pop(zone, None)
         if not spec.get("night"):
             self._night_hold.discard(zone)
         if self._night_quiet(zone, spec):
@@ -281,6 +286,45 @@ class AdaptiveLightManager:
             await self._set_lamps(zone, spec["lamps"], command, reason)
         self._notify()
         return command
+
+    async def _after_hours(self, zone: str, spec: dict) -> str:
+        """Finish with the lamps that were lit when the hours ended.
+
+        They stay on while somebody is there and go off after the usual timeout. A lamp
+        switched on later belongs to whoever switched it on, so it is left alone.
+        """
+        if zone in self._in_hours:
+            self._in_hours.discard(zone)
+            self._leftover[zone] = {lamp for lamp in spec["lamps"] if self.is_on(lamp)}
+        left = [lamp for lamp in spec["lamps"] if lamp in self._leftover.get(zone, ())]
+        command, since = "wait", None
+        if left:
+            command, since = decide(
+                self.occupied(zone), self._off_since.get(zone), self.now(), float(spec["off_timeout"])
+            )
+        if since is None:
+            self._off_since.pop(zone, None)
+        else:
+            self._off_since[zone] = since
+        free = [lamp for lamp in left if not self._needed_elsewhere(zone, lamp)] if command == "off" else []
+        if not free:
+            self._log_decision(zone, "wait", "outside-hours")
+            return "wait"
+        self._log_decision(zone, "off", "hours-ended")
+        await self._set_lamps(zone, free, "off", "hours-ended", owned=False)
+        return "off"
+
+    def _needed_elsewhere(self, zone: str, lamp: str) -> bool:
+        """Another zone owns the lamp now, or somebody is still in a zone that lists it."""
+        if self._owner_of(lamp) is not None:
+            return True
+        return any(
+            lamp in spec["lamps"] and mgr.enabled.get(other, True)
+            and (mgr.occupied(other) or mgr._timeout_pending(other))
+            for mgr in self._peers() if not mgr._stopped
+            for other, spec in mgr.cfg.zones.items()
+            if not (mgr is self and other == zone)
+        )
 
     def _bus(self) -> dict:
         return shared_bus(self.hass)
@@ -517,12 +561,12 @@ class AdaptiveLightManager:
         self.save()
         return True
 
-    async def _set_lamps(self, zone: str, lamps: list[str], want: str, reason: str) -> None:
+    async def _set_lamps(self, zone: str, lamps: list[str], want: str, reason: str, owned: bool = True) -> None:
         spec = self.cfg.zones.get(zone) or {}
         color_fields = _service_color(spec) if want == "on" else {}
         planned: list[tuple[str, dict]] = []
         for entity in lamps:
-            if not self._owns(zone, entity):
+            if owned and not self._owns(zone, entity):
                 continue
             current = self._lamp_state(entity)
             # An already-correct lamp with no color or brightness stays untouched.
@@ -633,6 +677,9 @@ class AdaptiveLightManager:
         if entity not in self._lamps or new_state not in ("on", "off"):
             return
         self._remember_light(entity)
+        if new_state == "off":
+            for lamps in self._leftover.values():
+                lamps.discard(entity)
         previous = self._lamp_seen.get(entity)
         self._lamp_seen[entity] = new_state
         matched = any(mgr._expect.get(entity) == new_state for mgr in self._peers())
