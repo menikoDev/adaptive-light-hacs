@@ -32,6 +32,10 @@ One config entry is one zone, with its own lamps and sensors. Another place is a
 
 One or more `binary_sensor` entities. The zone is occupied when any of them is on. When every sensor has been off for longer than the timeout, the lamps turn off.
 
+### Renamed or missing entities
+
+When you rename a lamp or sensor in Home Assistant, the zone follows the new id by itself and saves it in its settings. If a saved lamp or sensor no longer exists at all, a warning appears in Settings > System > Repairs. It names the zone and the lost entity. Pick the entity again in the zone settings; the warning goes away by itself once every entity exists.
+
 ### Switched off by hand
 
 Turn one lamp off while the zone is holding it on. The zone remembers that lamp and leaves it off. Presence coming back does not turn it on. A lux average falling below the threshold does not turn it on. The other lamps in the zone still follow presence and lux.

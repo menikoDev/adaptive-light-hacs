@@ -509,5 +509,11 @@
         }
       }
     }
+  },
+  "issues": {
+    "missing_entities": {
+      "title": "{title} uses an entity that no longer exists",
+      "description": "These entities are saved in the settings of {title}, but Home Assistant no longer has them:\n\n{items}\n\nThe zone ignores them, so it may not see presence or light. If you renamed an entity, open Settings > Devices & services > Adaptive Light > {title} > Configure and pick it again. This message goes away by itself once every entity exists."
+    }
   }
 }
