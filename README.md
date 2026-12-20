@@ -38,6 +38,8 @@ Turn one lamp off while the zone is holding it on. The zone remembers that lamp 
 
 Turn that lamp on by hand and the mark clears. Turn the zone enable switch off, then on, and the mark clears too. Leaving and coming back does not.
 
+A short signal is not a hand switch. When a script turns a dark lamp on and it is off again within 3 seconds, the mark stays as it was before the signal. A momentary action never changes the mark, whatever its duration.
+
 ### Lux window
 
 An optional lux sensor. The threshold is in lux. The window is in minutes and defaults to 10. The decision uses a weighted average over that window, not the instant reading. Newer samples weigh more. An average below the threshold turns the lamps on. An average above it turns them off. A falling average does not turn them off. Threshold 0 skips this check and follows presence only.

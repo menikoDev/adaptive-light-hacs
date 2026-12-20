@@ -13,6 +13,8 @@ from __future__ import annotations
 import re
 from typing import Any, Callable
 
+from .bus import own_context
+
 SERVICE_MOMENTARY = "momentary_action"
 DATA_MOMENTARY = "adaptive_light_momentary"
 
@@ -258,7 +260,10 @@ class MomentaryActions:
             cancel()
 
     async def _call(self, service: str, data: dict) -> None:
-        await self.hass.services.async_call("light", service, data)
+        # Marked as ours, so a zone does not take the end of a gesture for a hand switch.
+        context = own_context(self.hass)
+        kwargs = {"context": context} if context is not None else {}
+        await self.hass.services.async_call("light", service, data, **kwargs)
 
     async def _on_event(self, event) -> None:
         entity = event.data.get("entity_id")
