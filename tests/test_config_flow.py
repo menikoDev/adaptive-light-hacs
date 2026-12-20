@@ -346,7 +346,7 @@ def test_night_from_and_to_are_saved_and_shown_again():
     assert zone["night_start"] == "22:00" and zone["night_end"] == "05:00" and zone["night_still"] == 30
     assert zone["active_windows"] == [{"start": "09:00", "end": "10:00"}]
 
-    shown = _schema_fields(sub(Options(created["data"]["config"]), "zone"))
+    shown = _schema_fields(sub(Options(created["data"]["config"]), "init"))
     night = _section_fields(shown["night_mode"][1])
     assert set(night) == {"night", "night_start", "night_end", "night_still"}
     assert (night["night"][0].description or {}).get("suggested_value") is True
