@@ -337,6 +337,8 @@ def _zone(raw: Any, used: set[str]) -> dict | None:
         "lux": lux, "threshold": threshold, "window": window, "priority": priority,
         "color": color, "color_temp": color_temp, "brightness": brightness,
         "hold_color": hold_color, "hold_brightness": hold_brightness,
+        "respect_manual": raw.get("respect_manual") is not False,
+        "remember_manual": raw.get("remember_manual") is not False,
         "lux_coefficient": _factor(raw.get("lux_coefficient"), 1),
         "manual_clear": generation,
         "night": raw.get("night") is True,

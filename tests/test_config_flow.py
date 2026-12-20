@@ -26,8 +26,8 @@ from adaptive_light.manager import AdaptiveLightManager  # noqa: E402
 from adaptive_light.model import Config  # noqa: E402
 
 HASS = types.SimpleNamespace(config=types.SimpleNamespace(language="en"))
-FIELDS = ["name", "lamps", "presence", "lux", "threshold", "window", "priority", "off_timeout", "entry", "color", "brightness_level", "active_hours", "group_1", "group_2", "night_mode"]
-ZONE_KEYS = {"key", "name", "lamps", "presence", "lux", "threshold", "window", "priority", "color", "color_temp", "brightness", "hold_color", "hold_brightness", "lux_coefficient", "manual_clear", "off_timeout", "night", "night_start", "night_end", "night_still", "entry_delay", "night_entry", "night_entry_delay", "active_hours", "active_windows"}
+FIELDS = ["name", "lamps", "presence", "lux", "threshold", "window", "priority", "off_timeout", "entry", "color", "brightness_level", "manual_change", "active_hours", "group_1", "group_2", "night_mode"]
+ZONE_KEYS = {"key", "name", "lamps", "presence", "lux", "threshold", "window", "priority", "color", "color_temp", "brightness", "hold_color", "hold_brightness", "respect_manual", "remember_manual", "lux_coefficient", "manual_clear", "off_timeout", "night", "night_start", "night_end", "night_still", "entry_delay", "night_entry", "night_entry_delay", "active_hours", "active_windows"}
 
 
 def run(coro):
@@ -207,6 +207,11 @@ def test_zone_form_uses_a_color_picker_and_a_brightness_slider_and_russian_label
         assert (bright_key.description or {}).get("suggested_value") in (None, "")
         assert type(color["hold_color"][0]) is vol.Required
         assert type(bright["hold_brightness"][0]) is vol.Required
+        manual = _section_fields(fields["manual_change"][1])
+        for key in ("respect_manual", "remember_manual"):
+            manual_key, manual_sel = manual[key]
+            assert type(manual_key) is vol.Required and manual_sel.selector_type == "boolean"
+            assert (manual_key.description or {}).get("suggested_value") is True
         assert type(fields["priority"][0]) is vol.Required
         assert "lux_gap" not in fields
         assert fields["window"][1].selector_type == "number"
@@ -302,6 +307,13 @@ def test_zone_form_uses_a_color_picker_and_a_brightness_slider_and_russian_label
     zone = saved["data"]["config"]["zones"][0]
     assert zone["color"] == "" and zone["color_temp"] is None and zone["brightness"] is None
     assert zone["hold_color"] is False and zone["hold_brightness"] is False
+    assert zone["respect_manual"] is True and zone["remember_manual"] is True
+    unticked = sub(Wizard(), "zone", {
+        **_fill(name="Hall", lamps=["light.h"], presence=["binary_sensor.h"]),
+        "manual_change": {"respect_manual": False, "remember_manual": False},
+    })
+    hall = unticked["data"]["config"]["zones"][0]
+    assert hall["respect_manual"] is False and hall["remember_manual"] is False
     picked = sub(Wizard(), "zone", {
         **_fill(name="Kitchen", lamps=["light.k"], presence=["binary_sensor.k"]),
         "entry_delay": 0,
@@ -334,7 +346,7 @@ def test_night_from_and_to_are_saved_and_shown_again():
     assert zone["night_start"] == "22:00" and zone["night_end"] == "05:00" and zone["night_still"] == 30
     assert zone["active_windows"] == [{"start": "09:00", "end": "10:00"}]
 
-    shown = _schema_fields(sub(Options(created["data"]["config"]), "zone"))
+    shown = _schema_fields(sub(Options(created["data"]["config"]), "init"))
     night = _section_fields(shown["night_mode"][1])
     assert set(night) == {"night", "night_start", "night_end", "night_still"}
     assert (night["night"][0].description or {}).get("suggested_value") is True

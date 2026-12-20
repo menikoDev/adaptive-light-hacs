@@ -112,7 +112,7 @@ def _timeout(value: Any) -> int | None:
     return number
 
 
-_GROUPS = ("color", "brightness_level", "active_hours", "night_mode", "entry")
+_GROUPS = ("color", "brightness_level", "manual_change", "active_hours", "night_mode", "entry")
 
 
 def _group(key: str, fields: dict):
@@ -268,6 +268,12 @@ class _Fields:
         hold_brightness, hold_brightness_sel = self._field(
             "hold_brightness", sel.BooleanSelector(), current.get("hold_brightness") is True,
         )
+        respect, respect_sel = self._field(
+            "respect_manual", sel.BooleanSelector(), current.get("respect_manual") is not False,
+        )
+        remember, remember_sel = self._field(
+            "remember_manual", sel.BooleanSelector(), current.get("remember_manual") is not False,
+        )
         timeout, timeout_sel = self._field(
             "off_timeout",
             sel.NumberSelector(sel.NumberSelectorConfig(
@@ -316,6 +322,7 @@ class _Fields:
             color_temp: color_temp_sel, hold_color: hold_color_sel,
         })
         bright_key, bright_section = _group("brightness_level", {brightness: brightness_sel, hold_brightness: hold_brightness_sel})
+        manual_key, manual_section = _group("manual_change", {respect: respect_sel, remember: remember_sel})
         hours_key, hours_section = _group("active_hours", {use_hours: use_hours_sel})
         night_key, night_section = _group("night_mode", {
             night: night_sel, start: start_sel, end: end_sel, still: still_sel,
@@ -326,7 +333,7 @@ class _Fields:
         return vol.Schema({
             name: name_sel, lamps: lamp_sel, presence: presence_sel, lux: lux_sel, threshold: threshold_sel, window: window_sel,
             priority: priority_sel, timeout: timeout_sel, entry_key: entry_section,
-            color_key: color_section, bright_key: bright_section,
+            color_key: color_section, bright_key: bright_section, manual_key: manual_section,
             hours_key: hours_section, **groups, night_key: night_section,
         })
 
@@ -426,6 +433,8 @@ class _Fields:
             "color": color, "color_temp": color_temp, "brightness": brightness, "lux_coefficient": coefficient,
             "hold_color": user_input.get("hold_color") is True,
             "hold_brightness": user_input.get("hold_brightness") is True,
+            "respect_manual": user_input.get("respect_manual", True) is not False,
+            "remember_manual": user_input.get("remember_manual", True) is not False,
             "night": night, "night_start": start, "night_end": end, "night_still": still,
             "entry_delay": entry_delay, "night_entry": night_entry, "night_entry_delay": night_entry_delay,
             "active_hours": active_hours, "active_windows": active_windows,

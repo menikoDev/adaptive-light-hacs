@@ -88,7 +88,10 @@
           "group_7_from": "From",
           "group_7_to": "To",
           "group_8_from": "From",
-          "group_8_to": "To"
+          "group_8_to": "To",
+          "manual_change": "Manual changes",
+          "respect_manual": "Keep my color while the lamp is on",
+          "remember_manual": "Remember my color after the lamp goes off"
         },
         "sections": {
           "color": {
@@ -204,6 +207,18 @@
               "night_start": "Night from",
               "night_end": "Night until",
               "night_still": "Still, min"
+            }
+          },
+          "manual_change": {
+            "name": "Manual changes",
+            "description": "Only for a zone that holds color or brightness. A color or brightness you set by hand while the lamp is on stays until you change it again.",
+            "data": {
+              "respect_manual": "Keep my color while the lamp is on",
+              "remember_manual": "Remember my color after the lamp goes off"
+            },
+            "data_description": {
+              "respect_manual": "Off: the zone paints its own color over yours at once.",
+              "remember_manual": "Off: the zone color comes back the next time the lamp turns on. On: your color comes back instead, until the next active hours start, the zone is switched off and on, or Home Assistant restarts."
             }
           }
         }
@@ -307,7 +322,10 @@
           "group_7_from": "From",
           "group_7_to": "To",
           "group_8_from": "From",
-          "group_8_to": "To"
+          "group_8_to": "To",
+          "manual_change": "Manual changes",
+          "respect_manual": "Keep my color while the lamp is on",
+          "remember_manual": "Remember my color after the lamp goes off"
         },
         "sections": {
           "color": {
@@ -423,6 +441,18 @@
               "night_start": "Night from",
               "night_end": "Night until",
               "night_still": "Still, min"
+            }
+          },
+          "manual_change": {
+            "name": "Manual changes",
+            "description": "Only for a zone that holds color or brightness. A color or brightness you set by hand while the lamp is on stays until you change it again.",
+            "data": {
+              "respect_manual": "Keep my color while the lamp is on",
+              "remember_manual": "Remember my color after the lamp goes off"
+            },
+            "data_description": {
+              "respect_manual": "Off: the zone paints its own color over yours at once.",
+              "remember_manual": "Off: the zone color comes back the next time the lamp turns on. On: your color comes back instead, until the next active hours start, the zone is switched off and on, or Home Assistant restarts."
             }
           }
         }

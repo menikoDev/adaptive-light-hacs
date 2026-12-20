@@ -60,6 +60,16 @@ The Brightness group is a level from 0 to 255. Hold brightness sends that level.
 
 An unchecked box sends nothing.
 
+### Manual changes
+
+This group matters only when Hold color or Hold brightness is on. Both switches are on by default.
+
+Keep my color while the lamp is on: when you change the color or brightness of a lit lamp by hand, the zone keeps your choice and stops painting its own over it. Change it again and the new choice is kept. Off: the zone paints its own color back at once.
+
+Remember my color after the lamp goes off: on, your color comes back the next time this zone turns the lamp on. It is forgotten when the next active hours start, when the zone switch is turned off and on, or when Home Assistant restarts. Off: the zone color comes back the next time the lamp turns on.
+
+A change counts as yours only when the lamp was already on, the lamp shows a clearly different color or brightness, and it did not come from Adaptive Lighting or from this zone. A report within 3 seconds of the zone's own command is the lamp settling and does not count. Another zone that takes a shared lamp uses its own color.
+
 ### Active hours
 
 The Use these hours switch is off by default, so the zone stays active. On, the zone turns lamps on and takes shared lamps when the current time falls in any window. Each window is a numbered group, Group 1 and Group 2, with From and To time fields, the same kind as Night from and Night until. Fill the next empty group to add a window. Leave both times empty to skip that group. Saved groups are ordered by start time, so an overnight window such as 22:00 to 06:00 follows its start. No groups filled means always active. Off ignores every group. A zone saved as `09:00-12:00` still loads.
