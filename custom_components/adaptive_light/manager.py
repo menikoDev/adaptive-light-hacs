@@ -8,6 +8,7 @@ from __future__ import annotations
 import time
 from typing import Any, Callable
 
+from .bus import own_context, shared_bus
 from .const import DOMAIN
 from .control import decide, in_night_window, next_average_change, weighted_average
 from .events import emit
@@ -15,6 +16,10 @@ from .model import Config, outdoor_block
 from .persistence import MANUAL_OFF_EPOCH, PersistedState
 
 _SERVICE = {"on": "turn_on", "off": "turn_off"}
+
+# Somebody else turns a dark lamp on and it is off again this soon: a script signalled
+# with it. Nobody switched off a lamp the zone was holding on.
+SIGNAL_S = 3.0
 
 
 class AdaptiveLightManager:
@@ -274,11 +279,7 @@ class AdaptiveLightManager:
         return command
 
     def _bus(self) -> dict:
-        bus = getattr(self.hass, "_adaptive_light_bus", None)
-        if not isinstance(bus, dict):
-            bus = {"contexts": set(), "owners": {}}
-            setattr(self.hass, "_adaptive_light_bus", bus)
-        return bus
+        return shared_bus(self.hass)
 
     def _peers(self) -> list["AdaptiveLightManager"]:
         peers: list[AdaptiveLightManager] = []
@@ -550,13 +551,9 @@ class AdaptiveLightManager:
             await self._mark_adaptive_lighting(released, False)
 
     def _own_context(self):
-        try:
-            from homeassistant.core import Context
-        except ImportError:
-            return None
-        context = Context()
-        self._own_contexts.add(context.id)
-        self._bus()["contexts"].add(context.id)
+        context = own_context(self.hass)
+        if context is not None:
+            self._own_contexts.add(context.id)
         return context
 
     def _note_lux(self, zone: str, level: float, window: float) -> None:
@@ -610,6 +607,10 @@ class AdaptiveLightManager:
         A change the zone itself requested does not touch the manual-off flag. A hand
         switch is only an ``on`` to ``off`` change. A repeated ``off`` while the lamp
         was already off does not set the flag, and any other ``on`` clears it.
+
+        A short signal, off to on to off within ``SIGNAL_S``, leaves the flag as it was
+        before the signal. Every entry sharing the lamp sees the same change, so the
+        flag from before is kept once, on the shared bus.
         """
         if entity not in self._lamps or new_state not in ("on", "off"):
             return
@@ -623,14 +624,28 @@ class AdaptiveLightManager:
             for mgr in self._peers():
                 if mgr._expect.get(entity) == new_state:
                     mgr._expect.pop(entity, None)
+        signals = self._bus()["signals"]
         if caused_by_us:
+            signals.pop(entity, None)
             return
         before = set(self.manual_off)
         zone = self._zone_of(entity)
+        signal = signals.get(entity)
         if new_state == "off" and previous == "on":
-            self._share_manual(entity, True)
-            self._emit(zone, entity, "clear", "manual-off", "manual-off")
+            short = signal is not None and self.now() - signal["at"] <= SIGNAL_S
+            if short:
+                signal["lit"] = False
+            else:
+                signals.pop(entity, None)
+            blocked = signal["blocked"] if short else True
+            self._share_manual(entity, blocked)
+            self._emit(
+                zone, entity, "clear", "manual-off" if blocked else "clear",
+                "short-signal" if short else "manual-off",
+            )
         elif new_state == "on":
+            if previous == "off" and not (signal is not None and signal["lit"]):
+                signals[entity] = {"at": self.now(), "blocked": self._manual_blocked(entity), "lit": True}
             if self._manual_blocked(entity):
                 self._emit(zone, entity, "manual-off", "clear", "manual-off")
             self._share_manual(entity, False)

@@ -264,6 +264,7 @@ def test_a_turn_off_from_another_entry_does_not_stick_and_an_external_off_blocks
     home.states.set("light.fridge", "on")
     room.note_lamp_change("light.fridge", "on")
     fridge.note_lamp_change("light.fridge", "on")
+    home.t = 20
     home.states.set("light.fridge", "off")
     room.note_lamp_change("light.fridge", "off")
     assert "light.fridge" in room.manual_off and "light.fridge" in fridge.manual_off
