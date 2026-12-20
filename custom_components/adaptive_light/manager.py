@@ -21,6 +21,10 @@ _SERVICE = {"on": "turn_on", "off": "turn_off"}
 # with it. Nobody switched off a lamp the zone was holding on.
 SIGNAL_S = 3.0
 
+# The longest sleep until the edge of the active hours, in minutes. Past it the zone only
+# looks at the clock again, so a daylight saving change cannot hide the edge for long.
+HOURS_CHECK_MIN = 60
+
 
 class AdaptiveLightManager:
     def __init__(self, hass, raw: dict, store=None, now: Callable[[], float] | None = None, local_now: Callable | None = None) -> None:
@@ -49,6 +53,9 @@ class AdaptiveLightManager:
         self._block_logged: set[str] = set()
         self._lux_hold: set[str] = set()
         self._released: set[str] = set()
+        # Zones seen inside their hours, and the lamps still lit when those hours ended.
+        self._in_hours: set[str] = set()
+        self._leftover: dict[str, set[str]] = {}
         self._apply_stack: set[str] = set()
         self._again: set[str] = set()
         self._hold_sent: dict[str, float] = {}
@@ -200,9 +207,11 @@ class AdaptiveLightManager:
         if not self._in_active_hours(spec):
             # Outside its hours the zone does not turn lamps on. Ownership is refused
             # in _owner_of, so a shared lamp goes to a zone that is inside its hours.
-            self._log_decision(zone, "wait", "outside-hours")
+            command = await self._after_hours(zone, spec)
             self._notify()
-            return "wait"
+            return command
+        self._in_hours.add(zone)
+        self._leftover.pop(zone, None)
         if not spec.get("night"):
             self._night_hold.discard(zone)
         if self._night_quiet(zone, spec):
@@ -278,6 +287,45 @@ class AdaptiveLightManager:
         self._notify()
         return command
 
+    async def _after_hours(self, zone: str, spec: dict) -> str:
+        """Finish with the lamps that were lit when the hours ended.
+
+        They stay on while somebody is there and go off after the usual timeout. A lamp
+        switched on later belongs to whoever switched it on, so it is left alone.
+        """
+        if zone in self._in_hours:
+            self._in_hours.discard(zone)
+            self._leftover[zone] = {lamp for lamp in spec["lamps"] if self.is_on(lamp)}
+        left = [lamp for lamp in spec["lamps"] if lamp in self._leftover.get(zone, ())]
+        command, since = "wait", None
+        if left:
+            command, since = decide(
+                self.occupied(zone), self._off_since.get(zone), self.now(), float(spec["off_timeout"])
+            )
+        if since is None:
+            self._off_since.pop(zone, None)
+        else:
+            self._off_since[zone] = since
+        free = [lamp for lamp in left if not self._needed_elsewhere(zone, lamp)] if command == "off" else []
+        if not free:
+            self._log_decision(zone, "wait", "outside-hours")
+            return "wait"
+        self._log_decision(zone, "off", "hours-ended")
+        await self._set_lamps(zone, free, "off", "hours-ended", owned=False)
+        return "off"
+
+    def _needed_elsewhere(self, zone: str, lamp: str) -> bool:
+        """Another zone owns the lamp now, or somebody is still in a zone that lists it."""
+        if self._owner_of(lamp) is not None:
+            return True
+        return any(
+            lamp in spec["lamps"] and mgr.enabled.get(other, True)
+            and (mgr.occupied(other) or mgr._timeout_pending(other))
+            for mgr in self._peers() if not mgr._stopped
+            for other, spec in mgr.cfg.zones.items()
+            if not (mgr is self and other == zone)
+        )
+
     def _bus(self) -> dict:
         return shared_bus(self.hass)
 
@@ -324,11 +372,23 @@ class AdaptiveLightManager:
         if not windows:
             return True
         hour, minute = self._clock()
-        return any(
-            in_night_window(hour, minute, window.get("start") or "", window.get("end") or "")
-            for window in windows
-            if isinstance(window, dict)
-        )
+        return _in_windows(windows, hour, minute)
+
+    def _hours_delay(self, spec: dict) -> float | None:
+        """Seconds until the zone enters or leaves its hours, or until the next look at the clock.
+
+        ``None`` when the zone is always active.
+        """
+        windows = spec.get("active_windows") or []
+        if spec.get("active_hours") is not True or not windows:
+            return None
+        current = self._local()
+        minute = current.hour * 60 + current.minute
+        inside = _in_windows(windows, current.hour, current.minute)
+        for ahead in range(1, HOURS_CHECK_MIN + 1):
+            if _in_windows(windows, *divmod((minute + ahead) % (24 * 60), 60)) != inside:
+                break
+        return ahead * 60 - current.second - current.microsecond / 1e6
 
     def is_active(self, zone: str) -> bool:
         """Enabled, inside its hours, and presence, a running off timeout, night hold, or a lux hold."""
@@ -463,9 +523,12 @@ class AdaptiveLightManager:
         return in_night_window(hour, minute, spec["night_start"], spec["night_end"])
 
     def _clock(self) -> tuple[int, int]:
+        current = self._local()
+        return current.hour, current.minute
+
+    def _local(self):
         if self._local_now is not None:
-            current = self._local_now()
-            return current.hour, current.minute
+            return self._local_now()
         from datetime import datetime
         from zoneinfo import ZoneInfo
 
@@ -474,8 +537,7 @@ class AdaptiveLightManager:
             tz = ZoneInfo(str(tzname))
         except Exception:
             tz = ZoneInfo("UTC")
-        current = datetime.now(tz)
-        return current.hour, current.minute
+        return datetime.now(tz)
 
     def _night_quiet(self, zone: str, spec: dict) -> bool:
         """Hold the lamps off after the still period with no presence-sensor change.
@@ -499,12 +561,12 @@ class AdaptiveLightManager:
         self.save()
         return True
 
-    async def _set_lamps(self, zone: str, lamps: list[str], want: str, reason: str) -> None:
+    async def _set_lamps(self, zone: str, lamps: list[str], want: str, reason: str, owned: bool = True) -> None:
         spec = self.cfg.zones.get(zone) or {}
         color_fields = _service_color(spec) if want == "on" else {}
         planned: list[tuple[str, dict]] = []
         for entity in lamps:
-            if not self._owns(zone, entity):
+            if owned and not self._owns(zone, entity):
                 continue
             current = self._lamp_state(entity)
             # An already-correct lamp with no color or brightness stays untouched.
@@ -615,6 +677,9 @@ class AdaptiveLightManager:
         if entity not in self._lamps or new_state not in ("on", "off"):
             return
         self._remember_light(entity)
+        if new_state == "off":
+            for lamps in self._leftover.values():
+                lamps.discard(entity)
         previous = self._lamp_seen.get(entity)
         self._lamp_seen[entity] = new_state
         matched = any(mgr._expect.get(entity) == new_state for mgr in self._peers())
@@ -758,7 +823,7 @@ class AdaptiveLightManager:
         from homeassistant.helpers.event import async_call_later
 
         self.cancel_timer(zone)
-        if not self.enabled.get(zone, True):
+        if self._stopped or not self.enabled.get(zone, True):
             return
         delay = self._pending_delay(zone)
         if delay is None or delay <= 0:
@@ -774,6 +839,9 @@ class AdaptiveLightManager:
     def _pending_delay(self, zone: str) -> float | None:
         spec = self.cfg.zones[zone]
         delays: list[float] = []
+        hours = self._hours_delay(spec)
+        if hours is not None:
+            delays.append(hours)
         since = self._off_since.get(zone)
         if since is not None:
             delays.append(float(spec["off_timeout"]) - (self.now() - since))
@@ -937,6 +1005,14 @@ class AdaptiveLightManager:
             return
         self._hold_sent[entity] = self.now()
         await self.apply(zone)
+
+
+def _in_windows(windows: list, hour: int, minute: int) -> bool:
+    return any(
+        in_night_window(hour, minute, window.get("start") or "", window.get("end") or "")
+        for window in windows
+        if isinstance(window, dict)
+    )
 
 
 def _logged_number(value):
