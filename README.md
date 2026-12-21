@@ -102,6 +102,14 @@ A plain wall switch cuts the lamp's power. A lamp with a power-on level of 254, 
 
 The off timeout still turns it off when nobody is there. At any hour, a lamp a wall switch lit starts the off timeout at once if no presence sensor sees anybody, so it does not stay on until a sensor happens to change.
 
+#### Wall switch: long mode
+
+One switch and one number: Long timeout (600 s). The switch defaults off.
+
+With it on, a wall switch counts at any hour, not only inside the night light window. The zone leaves the lamp bright and turns it off only after the long timeout with no event. Every change of a presence sensor in the zone, and every change you make at the lamp, starts the wait again; while a sensor sees somebody the lamp stays on. Room light from the lamp itself does not turn it off, and the mark does not end with the night light window. With steps on, the lamp dims before off as usual.
+
+It needs a lamp that comes on at full brightness after a power cut and says so. An IKEA Matter bulb with Power-on level 254 does. Some Zigbee bulbs keep their last level, or come back without reporting it; those cannot be told apart from an ordinary lamp.
+
 ### Steps
 
 One switch and three numbers: Number of steps (3), Change per step (15 %), and Interval (30 s). The switch defaults off.
