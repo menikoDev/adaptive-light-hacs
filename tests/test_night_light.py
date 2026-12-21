@@ -33,9 +33,13 @@ def _kitchen(clock, lamps=("light.k",), **extra):
     clock.home.states.set("binary_sensor.p", "off")
     for lamp in lamps:
         clock.home.states.set(lamp, "off")
-    return AdaptiveLightManager(
+    mgr = AdaptiveLightManager(
         clock.home, {"version": 5, "zones": [zone]}, now=clock.home.now, local_now=clock.local,
     )
+    # No Home Assistant timers here: the tests call apply at the times a timer would.
+    mgr.armed = []
+    mgr._arm = mgr.armed.append
+    return mgr
 
 
 def _calls(home, start=0):
@@ -289,6 +293,75 @@ def test_wall_switch_rule_by_itself():
     assert not wall_switch(_State("off"), on(249))
     assert not wall_switch(on(255), on(255))
     assert not wall_switch(_State("off"), _State("on"))
+
+
+def test_a_wall_switch_with_nobody_seen_still_turns_off_after_the_timeout():
+    clock = Clock(1, 0)
+    mgr = _kitchen(clock)
+    _report(clock.home, mgr, "light.k", "on", {"brightness": 255})
+    assert mgr.armed == ["kitchen"]
+    assert mgr._pending_delay("kitchen") == 60
+    clock.home.t = 59
+    assert run(mgr.apply("kitchen")) == "wait"
+    clock.home.t = 60
+    assert run(mgr.apply("kitchen")) == "off"
+    assert _calls(clock.home)[-1] == ("light", "turn_off", {"entity_id": ["light.k"]})
+
+
+def test_by_day_a_wall_switch_with_nobody_seen_also_starts_the_timeout():
+    clock = Clock(14, 0)
+    mgr = _kitchen(clock)
+    _report(clock.home, mgr, "light.k", "on", {"brightness": 254})
+    assert mgr._wall == set()
+    assert mgr.armed == ["kitchen"]
+    clock.home.t = 60
+    assert run(mgr.apply("kitchen")) == "off"
+
+
+def test_a_wall_switch_with_somebody_there_keeps_the_light_while_they_stay():
+    clock = Clock(1, 0)
+    mgr = _kitchen(clock)
+    clock.home.states.set("binary_sensor.p", "on")
+    _report(clock.home, mgr, "light.k", "on", {"brightness": 255})
+    assert mgr.armed == []
+    clock.home.t = 3600
+    assert run(mgr.apply("kitchen")) == "on"
+    assert [call for call in _calls(clock.home) if call[:2] == ("light", "turn_off")] == []
+
+
+def test_a_dim_change_by_hand_does_not_start_the_timeout():
+    clock = Clock(14, 0)
+    mgr = _kitchen(clock)
+    _report(clock.home, mgr, "light.k", "on", {"brightness": 120})
+    assert mgr.armed == []
+
+
+def test_the_wall_switch_mark_goes_when_the_power_is_cut():
+    clock = Clock(1, 0)
+    mgr = _kitchen(clock)
+    clock.home.states.set("binary_sensor.p", "on")
+    _report(clock.home, mgr, "light.k", "on", {"brightness": 255})
+    _report(clock.home, mgr, "light.k", "unavailable")
+    assert mgr._wall == set()
+    # Power back by day: Adaptive Lighting and the zone treat it as an ordinary lamp.
+    clock.hour = 9
+    clock.home.t = 100
+    _report(clock.home, mgr, "light.k", "on", {"brightness": 254})
+    assert mgr._wall == set()
+
+
+def test_the_wall_switch_mark_ends_with_the_night_window():
+    clock = Clock(7, 0)
+    mgr = _kitchen(clock)
+    clock.home.states.set("binary_sensor.p", "on")
+    _report(clock.home, mgr, "light.k", "on", {"brightness": 255})
+    assert mgr._pending_delay("kitchen") == 30 * 60
+    clock.hour, clock.minute = 7, 30
+    clock.home.t = 1800
+    mark = len(clock.home.services.calls)
+    run(mgr.apply("kitchen"))
+    assert mgr._wall == set()
+    assert _marks(clock.home, mark) == [{"lights": ["light.k"], "manual_control": False}]
 
 
 # Dimming before off
