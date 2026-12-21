@@ -26,8 +26,8 @@ from adaptive_light.manager import AdaptiveLightManager  # noqa: E402
 from adaptive_light.model import Config  # noqa: E402
 
 HASS = types.SimpleNamespace(config=types.SimpleNamespace(language="en"))
-FIELDS = ["name", "lamps", "presence", "lux", "threshold", "window", "priority", "off_timeout", "entry", "color", "brightness_level", "manual_change", "active_hours", "group_1", "group_2", "night_light", "steps", "night_mode"]
-ZONE_KEYS = {"key", "name", "lamps", "presence", "lux", "threshold", "window", "priority", "color", "color_temp", "brightness", "hold_color", "hold_brightness", "respect_manual", "remember_manual", "lux_coefficient", "manual_clear", "off_timeout", "night", "night_start", "night_end", "night_still", "entry_delay", "night_entry", "night_entry_delay", "active_hours", "active_windows", "night_light", "night_light_start", "night_light_end", "night_light_brightness", "night_light_color_temp", "steps", "step_count", "step_percent", "step_interval"}
+FIELDS = ["name", "lamps", "presence", "lux", "threshold", "window", "priority", "off_timeout", "entry", "color", "brightness_level", "manual_change", "active_hours", "group_1", "group_2", "night_light", "steps", "wall_switch", "night_mode"]
+ZONE_KEYS = {"key", "name", "lamps", "presence", "lux", "threshold", "window", "priority", "color", "color_temp", "brightness", "hold_color", "hold_brightness", "respect_manual", "remember_manual", "lux_coefficient", "manual_clear", "off_timeout", "night", "night_start", "night_end", "night_still", "entry_delay", "night_entry", "night_entry_delay", "active_hours", "active_windows", "night_light", "night_light_start", "night_light_end", "night_light_brightness", "night_light_color_temp", "steps", "step_count", "step_percent", "step_interval", "wall_switch", "wall_timeout"}
 
 
 def run(coro):

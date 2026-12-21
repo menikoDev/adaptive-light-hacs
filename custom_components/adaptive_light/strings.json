@@ -24,7 +24,8 @@
       "bad_percent": "Enter a percent from 1 to 100",
       "bad_step_count": "Enter 1 to 10 steps",
       "bad_step_interval": "Enter the interval in seconds, from 1 to 3600",
-      "bad_night_light_window": "From and Until must differ"
+      "bad_night_light_window": "From and Until must differ",
+      "bad_wall_timeout": "Enter the long timeout in seconds, from 1 to 14400"
     },
     "abort": {
       "already_configured": "Outdoor light is already configured"
@@ -104,7 +105,9 @@
           "steps": "Steps",
           "step_count": "Number of steps",
           "step_percent": "Change per step, %",
-          "step_interval": "Interval, s"
+          "step_interval": "Interval, s",
+          "wall_switch": "Long mode",
+          "wall_timeout": "Long timeout, s"
         },
         "sections": {
           "color": {
@@ -224,7 +227,7 @@
           },
           "night_light": {
             "name": "Night light",
-            "description": "Inside this window the zone turns lamps on dim and warm, in the same command, so they never flash at the old brightness. A lamp that comes on at full brightness without this zone, as a lamp with power-on level 254 does after a wall switch, stays bright until it goes off. Lamps already lit when the window starts keep their light. When it ends, lit lamps go back to Adaptive Lighting.",
+            "description": "Inside this window the zone turns lamps on dim and warm, in the same command, so they never flash at the old brightness. A lamp that comes on at full brightness without this zone, as a lamp with power-on level 254 does after a wall switch, stays bright until it goes off; with long mode on, see Wall switch. Lamps already lit when the window starts keep their light. When it ends, lit lamps go back to Adaptive Lighting.",
             "data": {
               "night_light": "Night light",
               "night_light_start": "From",
@@ -254,6 +257,18 @@
               "step_count": "From 1 to 10. Example: 3.",
               "step_percent": "Percent of full brightness added or taken away per step. Dimming never goes below 1%. Example: 15.",
               "step_interval": "Seconds between steps. Example: 30."
+            }
+          },
+          "wall_switch": {
+            "name": "Wall switch: long mode",
+            "description": "For a lamp with power-on level 254, which comes on at full brightness when a wall switch gives it power. With this on, that works at any hour, not only during night light: the zone leaves the lamp bright, tells Adaptive Lighting to leave it alone, and turns it off only after the long timeout below. Every presence-sensor change in the zone, and every change you make at the lamp, starts the wait again; while a sensor sees somebody the lamp stays on. With steps on, it dims before off as usual. Off: a wall switch counts only inside the night light window, and the normal off timeout applies.",
+            "data": {
+              "wall_switch": "Long mode",
+              "wall_timeout": "Long timeout, s"
+            },
+            "data_description": {
+              "wall_switch": "Off: the fields below do nothing.",
+              "wall_timeout": "Seconds with no event before the lamp turns off. From 1 to 14400. Example: 600 (10 min)."
             }
           },
           "night_mode": {
@@ -342,7 +357,8 @@
       "bad_percent": "Enter a percent from 1 to 100",
       "bad_step_count": "Enter 1 to 10 steps",
       "bad_step_interval": "Enter the interval in seconds, from 1 to 3600",
-      "bad_night_light_window": "From and Until must differ"
+      "bad_night_light_window": "From and Until must differ",
+      "bad_wall_timeout": "Enter the long timeout in seconds, from 1 to 14400"
     },
     "step": {
       "zone": {
@@ -411,7 +427,9 @@
           "steps": "Steps",
           "step_count": "Number of steps",
           "step_percent": "Change per step, %",
-          "step_interval": "Interval, s"
+          "step_interval": "Interval, s",
+          "wall_switch": "Long mode",
+          "wall_timeout": "Long timeout, s"
         },
         "sections": {
           "color": {
@@ -531,7 +549,7 @@
           },
           "night_light": {
             "name": "Night light",
-            "description": "Inside this window the zone turns lamps on dim and warm, in the same command, so they never flash at the old brightness. A lamp that comes on at full brightness without this zone, as a lamp with power-on level 254 does after a wall switch, stays bright until it goes off. Lamps already lit when the window starts keep their light. When it ends, lit lamps go back to Adaptive Lighting.",
+            "description": "Inside this window the zone turns lamps on dim and warm, in the same command, so they never flash at the old brightness. A lamp that comes on at full brightness without this zone, as a lamp with power-on level 254 does after a wall switch, stays bright until it goes off; with long mode on, see Wall switch. Lamps already lit when the window starts keep their light. When it ends, lit lamps go back to Adaptive Lighting.",
             "data": {
               "night_light": "Night light",
               "night_light_start": "From",
@@ -561,6 +579,18 @@
               "step_count": "From 1 to 10. Example: 3.",
               "step_percent": "Percent of full brightness added or taken away per step. Dimming never goes below 1%. Example: 15.",
               "step_interval": "Seconds between steps. Example: 30."
+            }
+          },
+          "wall_switch": {
+            "name": "Wall switch: long mode",
+            "description": "For a lamp with power-on level 254, which comes on at full brightness when a wall switch gives it power. With this on, that works at any hour, not only during night light: the zone leaves the lamp bright, tells Adaptive Lighting to leave it alone, and turns it off only after the long timeout below. Every presence-sensor change in the zone, and every change you make at the lamp, starts the wait again; while a sensor sees somebody the lamp stays on. With steps on, it dims before off as usual. Off: a wall switch counts only inside the night light window, and the normal off timeout applies.",
+            "data": {
+              "wall_switch": "Long mode",
+              "wall_timeout": "Long timeout, s"
+            },
+            "data_description": {
+              "wall_switch": "Off: the fields below do nothing.",
+              "wall_timeout": "Seconds with no event before the lamp turns off. From 1 to 14400. Example: 600 (10 min)."
             }
           },
           "night_mode": {

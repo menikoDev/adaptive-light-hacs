@@ -15,7 +15,7 @@ from homeassistant.util import slugify
 from .const import CONF_CONFIG, DOMAIN
 from .model import (
     NIGHT_LIGHT_BRIGHTNESS, NIGHT_LIGHT_COLOR_TEMP, NIGHT_LIGHT_END, NIGHT_LIGHT_START, STEP_COUNT, STEP_COUNT_MAX,
-    STEP_INTERVAL, STEP_INTERVAL_MAX, STEP_PERCENT,
+    STEP_INTERVAL, STEP_INTERVAL_MAX, STEP_PERCENT, WALL_TIMEOUT, WALL_TIMEOUT_MAX,
 )
 from .model import WINDOW_SLOTS, empty_config, normalise, outdoor_block, rgb_channels, unique_key, validate, windows_from_numbered, zone_windows
 from .momentary import keep_section, parse_actions, write_action
@@ -116,7 +116,7 @@ def _timeout(value: Any) -> int | None:
     return number
 
 
-_GROUPS = ("color", "brightness_level", "manual_change", "active_hours", "night_mode", "entry", "night_light", "steps")
+_GROUPS = ("color", "brightness_level", "manual_change", "active_hours", "night_mode", "entry", "night_light", "steps", "wall_switch")
 
 
 def _ranged(user_input: dict, key: str, default: int, low: int, high: int, errors: dict, code: str) -> int:
@@ -367,6 +367,14 @@ class _Fields:
             )),
             current.get("step_interval") or STEP_INTERVAL,
         )
+        wall, wall_sel = self._field("wall_switch", sel.BooleanSelector(), current.get("wall_switch") is True)
+        wall_timeout, wall_timeout_sel = self._field(
+            "wall_timeout",
+            sel.NumberSelector(sel.NumberSelectorConfig(
+                min=1, max=WALL_TIMEOUT_MAX, step=1, unit_of_measurement="s", mode=sel.NumberSelectorMode.BOX,
+            )),
+            current.get("wall_timeout") or WALL_TIMEOUT,
+        )
         use_hours, use_hours_sel = self._field(
             "active_hours", sel.BooleanSelector(), current.get("active_hours") is True,
         )
@@ -393,6 +401,7 @@ class _Fields:
         steps_key, steps_section = _group("steps", {
             steps: steps_sel, step_count: step_count_sel, step_percent: step_percent_sel, step_interval: step_interval_sel,
         })
+        wall_key, wall_section = _group("wall_switch", {wall: wall_sel, wall_timeout: wall_timeout_sel})
         entry_key, entry_section = _group("entry", {
             day_delay: day_delay_sel, night_entry: night_entry_sel, night_delay: night_delay_sel,
         })
@@ -401,6 +410,7 @@ class _Fields:
             priority: priority_sel, timeout: timeout_sel, entry_key: entry_section,
             color_key: color_section, bright_key: bright_section, manual_key: manual_section,
             hours_key: hours_section, **groups, night_light_key: night_light_section, steps_key: steps_section,
+            wall_key: wall_section,
             night_key: night_section,
         })
 
@@ -501,6 +511,7 @@ class _Fields:
         step_count = _ranged(user_input, "step_count", STEP_COUNT, 1, STEP_COUNT_MAX, errors, "bad_step_count")
         step_percent = _ranged(user_input, "step_percent", STEP_PERCENT, 1, 100, errors, "bad_percent")
         step_interval = _ranged(user_input, "step_interval", STEP_INTERVAL, 1, STEP_INTERVAL_MAX, errors, "bad_step_interval")
+        wall_timeout = _ranged(user_input, "wall_timeout", WALL_TIMEOUT, 1, WALL_TIMEOUT_MAX, errors, "bad_wall_timeout")
         if errors:
             return None, errors
         coefficient = 1
@@ -523,6 +534,7 @@ class _Fields:
             "night_light_brightness": night_light_brightness, "night_light_color_temp": night_light_color_temp,
             "steps": user_input.get("steps") is True,
             "step_count": step_count, "step_percent": step_percent, "step_interval": step_interval,
+            "wall_switch": user_input.get("wall_switch") is True, "wall_timeout": wall_timeout,
         }, {}
 
     def _store(self, parsed: dict) -> str:
