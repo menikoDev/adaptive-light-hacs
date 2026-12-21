@@ -608,15 +608,20 @@ class AdaptiveLightManager(SharingMixin, ManualColorMixin, DecisionLogMixin):
         self._emit(zone, zone, "day", "night-light", "night-light")
 
     async def _night_light_edge(self, zone: str, spec: dict) -> None:
-        """At the end of the window, lit lamps go back to Adaptive Lighting (or to the held light)."""
-        if zone not in self._night or self._night_light_now(spec):
+        """At the end of the window, lit lamps go back to Adaptive Lighting (or to the held light).
+
+        That includes lamps a wall switch lit: the wall switch mark is for the night only.
+        """
+        if self._night_light_now(spec):
             return
+        walled = [entity for entity in spec["lamps"] if entity in self._wall]
+        if zone not in self._night and not walled:
+            return
+        for mgr in self._peers():
+            mgr._wall.difference_update(walled)
         self._end_night(zone)
         self._emit(zone, zone, "night-light", "day", "night-light-end")
-        lit = [
-            entity for entity in spec["lamps"]
-            if entity not in self._wall and self.is_on(entity) and self._owns(zone, entity)
-        ]
+        lit = [entity for entity in spec["lamps"] if self.is_on(entity) and self._owns(zone, entity)]
         manual = _manual_control(_service_color(spec))
         await self._mark_adaptive_lighting(lit, manual if manual is not None else False)
 
@@ -637,23 +642,45 @@ class AdaptiveLightManager(SharingMixin, ManualColorMixin, DecisionLogMixin):
         if not _service_color(self.cfg.zones.get(zone) or {}):
             self._forget_manual(zone, "night-light-end")
 
-    async def _note_wall_switch(self, entity: str, old, new) -> bool:
-        """True when a wall switch powered the lamp at night. The zone then leaves it bright.
-
-        A lamp with a power-on level of 254 comes up at full brightness on its own. Nothing
-        else sets that level at night, unless this integration just sent it.
-        """
-        if entity in self._wall:
-            return True
+    def _powered_on(self, entity: str, old, new) -> bool:
+        """The lamp came on, or jumped, to full brightness, and neither this integration nor
+        Adaptive Lighting sent that. A lamp with a power-on level of 254 does this on its own
+        when a wall switch gives it power."""
         if _adaptive_lighting_context(new) or not wall_switch(old, new):
-            return False
-        zones = [zone for zone, spec in self.cfg.zones.items() if entity in spec["lamps"] and self._night_light_now(spec)]
-        if not zones:
             return False
         for mgr in self._peers():
             sent = mgr._sent_level.get(entity)
             if sent is not None and self.now() - sent[0] < MANUAL_GUARD_S and (sent[1] or 0) >= WALL_SWITCH_LEVEL:
                 return False
+        return True
+
+    def _start_off_timer(self, entity: str) -> None:
+        """A wall switch lit the lamp, but no presence sensor has seen anybody yet.
+
+        The off timeout normally starts when the sensors go off. Here they may never change,
+        so it starts now. Any presence resets it as usual.
+        """
+        for zone, spec in self.cfg.zones.items():
+            if entity not in spec["lamps"] or not self.enabled.get(zone, True):
+                continue
+            if not self._in_active_hours(spec) or self.occupied(zone):
+                continue
+            if zone in self._off_since or zone in self._soft:
+                continue
+            self._off_since[zone] = self.now()
+            self._released.discard(zone)
+            self._emit(zone, entity, "-", "timeout", "power-on")
+            self._arm(zone)
+
+    async def _note_wall_switch(self, entity: str, old, new, powered: bool) -> bool:
+        """True when a wall switch powered the lamp at night. The zone then leaves it bright."""
+        if entity in self._wall:
+            return True
+        if not powered:
+            return False
+        zones = [zone for zone, spec in self.cfg.zones.items() if entity in spec["lamps"] and self._night_light_now(spec)]
+        if not zones:
+            return False
         for mgr in self._peers():
             if entity in mgr._lamps:
                 mgr._wall.add(entity)
@@ -921,8 +948,9 @@ class AdaptiveLightManager(SharingMixin, ManualColorMixin, DecisionLogMixin):
         if soft is not None:
             delays.append(soft["at"] + soft["index"] * float(spec.get("step_interval") or 30) - self.now())
         session = self._night.get(zone)
-        if session is not None:
+        if session is not None or any(entity in self._wall for entity in spec["lamps"]):
             delays.append(self._edge_delay([{"start": spec["night_light_start"], "end": spec["night_light_end"]}]))
+        if session is not None:
             if self.occupied(zone) and steps_on(spec) and session["stage"] < int(spec["step_count"]):
                 delays.append(session["stage_at"] + float(spec["step_interval"]) - self.now())
         pending = [item for item in delays if item > 0]
@@ -933,14 +961,22 @@ class AdaptiveLightManager(SharingMixin, ManualColorMixin, DecisionLogMixin):
         new = event.data.get("new_state")
         if entity in self._lamps and new is not None:
             state = getattr(new, "state", None)
+            if state in ("unavailable", "unknown"):
+                # A wall switch cut the power. The lamp never reports off, so the mark goes here.
+                for mgr in self._peers():
+                    mgr._wall.discard(entity)
             caused = self._caused_by_us(new)
             self.note_lamp_change(entity, state, caused_by_us=caused)
             if state == "off" and caused:
                 await self._mark_adaptive_lighting([entity], False)
             elif state == "on" and not caused:
-                if not await self._note_wall_switch(entity, event.data.get("old_state"), new):
-                    self._note_manual_light(entity, event.data.get("old_state"), new)
+                old = event.data.get("old_state")
+                powered = self._powered_on(entity, old, new)
+                if not await self._note_wall_switch(entity, old, new, powered):
+                    self._note_manual_light(entity, old, new)
                     await self._rehold(entity)
+                if powered:
+                    self._start_off_timer(entity)
         radiation, _factor = controller_outdoor(self.hass)
         for zone, spec in self.cfg.zones.items():
             if entity in spec["presence"] or entity == spec.get("lux") or (radiation and entity == radiation):
