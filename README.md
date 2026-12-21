@@ -86,9 +86,32 @@ The shot is an older form, one From and Until that cross midnight. The current f
 
 ### Entry delay
 
-Lamps turn on only after a presence sensor stays on. The Entry delay group has Day, s (default 2) and Night, s (default 5). Use a night delay is off by default, the same kind of switch as Use these hours, so night uses the day delay until that switch is on. On, the night delay applies inside the night window. A shorter spike does not turn the lamps on. A change to off or clear does not turn them on. Zero is immediate.
+Lamps turn on only after a presence sensor stays on. The Entry delay group has Day, s (default 2) and Night, s (default 5). Use a night delay is off by default, the same kind of switch as Use these hours, so night uses the day delay until that switch is on. On, the night delay applies inside the Night auto-off window. A shorter spike does not turn the lamps on. A change to off or clear does not turn them on. Zero is immediate.
 
-### Night mode
+### Night light
+
+A separate window, 23:00 to 07:30 unless you change it. The switch defaults off. On, the zone turns lamps on dim and warm inside the window: 30 % and 2200 K by default. Brightness and color go in the same `light.turn_on`, and Adaptive Lighting is told to leave both alone first, so a lamp never flashes at its old brightness.
+
+Lamps already lit when the window starts keep their light until they go off. When the window ends, lit lamps go back to Adaptive Lighting.
+
+A light level you set by hand during the night is kept while the lamp is on and forgotten when it goes off, so the next night starts dim again.
+
+#### Wall switch
+
+A plain wall switch cuts the lamp's power. A lamp with a power-on level of 254, such as an IKEA Matter bulb, comes back at full brightness by itself. Inside the night light window, a lamp that comes on at brightness 250 or more without this zone sending it there counts as a wall switch. The zone leaves that lamp bright, tells Adaptive Lighting the lamp is under manual control, and does nothing more until the lamp goes off. A lamp that was lit dim and jumps to full brightness counts too. The off timeout still turns it off when nobody is there.
+
+### Steps
+
+One switch and three numbers: Number of steps (3), Change per step (15 %), and Interval (30 s). The switch defaults off.
+
+At night, while somebody stays in the zone, the night light grows one step brighter and 300 K cooler every interval, up to the number of steps. With the defaults: 30 → 45 → 60 → 75 % and 2200 → 2500 → 2800 → 3100 K. A step waits until somebody is in the zone. The level reached stays until the lamps go off.
+
+At any hour, when the off timeout ends, the lamps do not go dark at once. They dim one step every interval and turn off after the last one: with the defaults, 90 seconds of dimming. Any presence sensor turning on brings the light back at once: the night step at night, Adaptive Lighting by day. Dimming never goes below 1 %. Only the presence timeout dims. A lux average above the threshold, night auto-off, and the end of active hours still turn lamps off at once.
+
+### Night auto-off
+
+The form called this group Night mode before 0.8.0.
+
 
 A separate window. It does not replace active hours. The switch defaults off, and off means the times do nothing. On, the from/to pair is one overnight window, 02:00 to 06:00 unless you change it. Inside that window the lamps turn off after the still period when no presence sensor changes state, in this zone or in any other zone. A sensor that stays on does not count. Any later state change starts the period again and turns the lamps back on.
 
