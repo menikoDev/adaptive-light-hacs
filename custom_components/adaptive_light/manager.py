@@ -263,7 +263,7 @@ class AdaptiveLightManager(SharingMixin, ManualColorMixin, DecisionLogMixin):
             command, since = "wait", None
             timed_out = False
         else:
-            command, since = decide(occupied, self._off_since.get(zone), self.now(), float(spec["off_timeout"]))
+            command, since = decide(occupied, self._off_since.get(zone), self.now(), self._off_timeout(zone))
             timed_out = command == "off"
         if command == "on" and threshold > 0 and average is not None:
             if average > threshold:
@@ -343,7 +343,7 @@ class AdaptiveLightManager(SharingMixin, ManualColorMixin, DecisionLogMixin):
         command, since = "wait", None
         if left:
             command, since = decide(
-                self.occupied(zone), self._off_since.get(zone), self.now(), float(spec["off_timeout"])
+                self.occupied(zone), self._off_since.get(zone), self.now(), self._off_timeout(zone)
             )
         if since is None:
             self._off_since.pop(zone, None)
@@ -374,7 +374,17 @@ class AdaptiveLightManager(SharingMixin, ManualColorMixin, DecisionLogMixin):
         since = self._off_since.get(zone)
         if since is None or zone not in self.cfg.zones:
             return False
-        return self.now() - since < float(self.cfg.zones[zone]["off_timeout"])
+        return self.now() - since < self._off_timeout(zone)
+
+    def _off_timeout(self, zone: str) -> float:
+        """Seconds with nobody there before the lamps go off.
+
+        A zone with long mode on uses its wall switch timeout while a wall switch lit one of its lamps.
+        """
+        spec = self.cfg.zones[zone]
+        if spec.get("wall_switch") is True and any(entity in self._wall for entity in spec["lamps"]):
+            return float(spec["wall_timeout"])
+        return float(spec["off_timeout"])
 
     def _in_active_hours(self, spec: dict) -> bool:
         """The switch off, or an empty list, means always active. Any window is enough, including overnight."""
@@ -524,7 +534,10 @@ class AdaptiveLightManager(SharingMixin, ManualColorMixin, DecisionLogMixin):
             if owned and not self._owns(zone, entity):
                 continue
             if want == "on" and entity in self._wall:
-                # A wall switch powered it at night: it stays bright until it goes off.
+                # A wall switch powered it: it stays bright until it goes off.
+                continue
+            if want == "off" and reason == "average-above" and entity in self._wall:
+                # Its own light is what makes the room bright: only the timeout turns it off.
                 continue
             current = self._lamp_state(entity)
             held = self._held_for(zone, entity, color_fields) if want == "on" else {}
@@ -614,14 +627,18 @@ class AdaptiveLightManager(SharingMixin, ManualColorMixin, DecisionLogMixin):
         """
         if self._night_light_now(spec):
             return
-        walled = [entity for entity in spec["lamps"] if entity in self._wall]
+        # Long mode keeps its mark past the window: it ends when the lamp goes off.
+        walled = [] if spec.get("wall_switch") is True else [entity for entity in spec["lamps"] if entity in self._wall]
         if zone not in self._night and not walled:
             return
         for mgr in self._peers():
             mgr._wall.difference_update(walled)
         self._end_night(zone)
         self._emit(zone, zone, "night-light", "day", "night-light-end")
-        lit = [entity for entity in spec["lamps"] if self.is_on(entity) and self._owns(zone, entity)]
+        lit = [
+            entity for entity in spec["lamps"]
+            if self.is_on(entity) and self._owns(zone, entity) and entity not in self._wall
+        ]
         manual = _manual_control(_service_color(spec))
         await self._mark_adaptive_lighting(lit, manual if manual is not None else False)
 
@@ -672,20 +689,36 @@ class AdaptiveLightManager(SharingMixin, ManualColorMixin, DecisionLogMixin):
             self._emit(zone, entity, "-", "timeout", "power-on")
             self._arm(zone)
 
+    def _extend_wall(self, entity: str) -> None:
+        """Long mode: a change made at the lamp by hand counts as an event and restarts the wait."""
+        for zone, spec in self.cfg.zones.items():
+            if entity not in spec["lamps"] or spec.get("wall_switch") is not True or zone not in self._off_since:
+                continue
+            self._off_since[zone] = self.now()
+            self._arm(zone)
+
     async def _note_wall_switch(self, entity: str, old, new, powered: bool) -> bool:
-        """True when a wall switch powered the lamp at night. The zone then leaves it bright."""
+        """True when a wall switch powered the lamp at night, or at any hour in a zone with long mode.
+
+        The zone then leaves it bright.
+        """
         if entity in self._wall:
             return True
         if not powered:
             return False
-        zones = [zone for zone, spec in self.cfg.zones.items() if entity in spec["lamps"] and self._night_light_now(spec)]
+        zones = [
+            zone for zone, spec in self.cfg.zones.items()
+            if entity in spec["lamps"] and self.enabled.get(zone, True)
+            and (self._night_light_now(spec) or spec.get("wall_switch") is True)
+        ]
         if not zones:
             return False
         for mgr in self._peers():
             if entity in mgr._lamps:
                 mgr._wall.add(entity)
         brightness = (getattr(new, "attributes", None) or {}).get("brightness")
-        self._emit(zones[0], entity, "night-light", "wall-switch", "wall-switch", brightness=brightness)
+        before = "night-light" if self._night_light_now(self.cfg.zones[zones[0]]) else "day"
+        self._emit(zones[0], entity, before, "wall-switch", "wall-switch", brightness=brightness)
         await self._mark_adaptive_lighting([entity], True)
         return True
 
@@ -929,7 +962,7 @@ class AdaptiveLightManager(SharingMixin, ManualColorMixin, DecisionLogMixin):
             delays.append(hours)
         since = self._off_since.get(zone)
         if since is not None:
-            delays.append(float(spec["off_timeout"]) - (self.now() - since))
+            delays.append(self._off_timeout(zone) - (self.now() - since))
         if self.occupied(zone):
             started = self._present_since.get(zone)
             if started is not None:
@@ -977,6 +1010,8 @@ class AdaptiveLightManager(SharingMixin, ManualColorMixin, DecisionLogMixin):
                     await self._rehold(entity)
                 if powered:
                     self._start_off_timer(entity)
+                elif entity in self._wall:
+                    self._extend_wall(entity)
         radiation, _factor = controller_outdoor(self.hass)
         for zone, spec in self.cfg.zones.items():
             if entity in spec["presence"] or entity == spec.get("lux") or (radiation and entity == radiation):
