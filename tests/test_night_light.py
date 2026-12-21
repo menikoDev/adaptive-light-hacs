@@ -364,6 +364,112 @@ def test_the_wall_switch_mark_ends_with_the_night_window():
     assert _marks(clock.home, mark) == [{"lights": ["light.k"], "manual_control": False}]
 
 
+# Long mode after a wall switch
+
+
+def _long(clock, **extra):
+    return _kitchen(clock, wall_switch=True, wall_timeout=600, **extra)
+
+
+def test_long_mode_counts_a_wall_switch_by_day_and_waits_the_long_timeout():
+    clock = Clock(14, 0)
+    mgr = _long(clock)
+    _report(clock.home, mgr, "light.k", "on", {"brightness": 254})
+    assert mgr._wall == {"light.k"}
+    assert _marks(clock.home) == [{"lights": ["light.k"], "manual_control": True}]
+    assert mgr._pending_delay("kitchen") == 600
+    clock.home.t = 599
+    assert run(mgr.apply("kitchen")) == "wait"
+    clock.home.t = 600
+    assert run(mgr.apply("kitchen")) == "off"
+    assert _calls(clock.home)[-1] == ("light", "turn_off", {"entity_id": ["light.k"]})
+
+
+def test_long_mode_every_presence_change_starts_the_wait_again():
+    clock = Clock(14, 0)
+    mgr = _long(clock)
+    _report(clock.home, mgr, "light.k", "on", {"brightness": 254})
+    clock.home.t = 500
+    _report(clock.home, mgr, "binary_sensor.p", "on")
+    clock.home.t = 900
+    assert run(mgr.apply("kitchen")) == "on"
+    # Nothing was sent: the lamp stays at the level the wall switch gave it.
+    assert _turn_ons(clock.home) == []
+    _report(clock.home, mgr, "binary_sensor.p", "off")
+    assert mgr._pending_delay("kitchen") == 600
+    clock.home.t = 1499
+    assert run(mgr.apply("kitchen")) == "wait"
+    clock.home.t = 1500
+    assert run(mgr.apply("kitchen")) == "off"
+
+
+def test_long_mode_a_change_at_the_lamp_by_hand_starts_the_wait_again():
+    clock = Clock(14, 0)
+    mgr = _long(clock)
+    _report(clock.home, mgr, "light.k", "on", {"brightness": 254})
+    clock.home.t = 400
+    _report(clock.home, mgr, "light.k", "on", {"brightness": 180})
+    assert mgr._wall == {"light.k"}
+    assert mgr._pending_delay("kitchen") == 600
+    clock.home.t = 999
+    assert run(mgr.apply("kitchen")) == "wait"
+
+
+def test_long_mode_room_light_does_not_turn_the_lamp_off():
+    clock = Clock(14, 0)
+    mgr = _long(clock, threshold=50, lux="sensor.lux")
+    clock.home.states.set("sensor.lux", "400")
+    clock.home.states.set("binary_sensor.p", "on")
+    _report(clock.home, mgr, "light.k", "on", {"brightness": 254})
+    clock.home.t = 60
+    run(mgr.apply("kitchen"))
+    assert [call for call in _calls(clock.home) if call[:2] == ("light", "turn_off")] == []
+
+
+def test_long_mode_dims_with_steps_before_off():
+    clock = Clock(14, 0)
+    mgr = _long(clock, steps=True, step_count=2, step_percent=20, step_interval=30)
+    _report(clock.home, mgr, "light.k", "on", {"brightness": 254})
+    clock.home.t = 600
+    assert run(mgr.apply("kitchen")) == "dim"
+    assert _turn_ons(clock.home)[-1]["brightness"] == 203
+
+
+def test_long_mode_keeps_the_mark_past_the_night_window():
+    clock = Clock(7, 0)
+    mgr = _long(clock)
+    clock.home.states.set("binary_sensor.p", "on")
+    _report(clock.home, mgr, "light.k", "on", {"brightness": 255})
+    clock.hour, clock.minute = 7, 30
+    clock.home.t = 1800
+    mark = len(clock.home.services.calls)
+    run(mgr.apply("kitchen"))
+    assert mgr._wall == {"light.k"}
+    assert _marks(clock.home, mark) == []
+
+
+def test_without_long_mode_the_normal_timeout_still_applies():
+    clock = Clock(1, 0)
+    mgr = _kitchen(clock)
+    _report(clock.home, mgr, "light.k", "on", {"brightness": 255})
+    assert mgr._pending_delay("kitchen") == 60
+
+
+def test_long_mode_ends_when_the_lamp_goes_off():
+    clock = Clock(14, 0)
+    mgr = _long(clock)
+    _report(clock.home, mgr, "light.k", "on", {"brightness": 254})
+    _report(clock.home, mgr, "light.k", "off")
+    assert mgr._wall == set()
+    clock.home.states.set("binary_sensor.p", "on")
+    clock.home.t = 10
+    run(mgr.apply("kitchen"))
+    clock.home.states.set("binary_sensor.p", "off")
+    clock.home.t = 20
+    run(mgr.apply("kitchen"))
+    assert mgr._pending_delay("kitchen") == 60
+
+
 # Dimming before off
 
 
