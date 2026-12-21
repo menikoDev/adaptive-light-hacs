@@ -135,3 +135,12 @@ def decide(occupied: bool, off_since: float | None, now: float, timeout: float) 
     if now - since >= timeout:
         return "off", None
     return "wait", since
+
+
+def in_windows(windows: list, hour: int, minute: int) -> bool:
+    """True when the time sits in any ``{"start", "end"}`` window. A window may cross midnight."""
+    return any(
+        in_night_window(hour, minute, window.get("start") or "", window.get("end") or "")
+        for window in windows
+        if isinstance(window, dict)
+    )

@@ -2,7 +2,9 @@
 
 A zone has a name, one or more lamps, one or more presence sensors, and an off timeout
 in seconds. Night mode is optional: during its window, the still period with no
-presence-sensor change turns the lamps off even if a sensor stays on. Older shapes are dropped.
+presence-sensor change turns the lamps off even if a sensor stays on. Night light, also
+optional, turns lamps on dim and warm inside its own window. Steps brighten the night light
+while somebody stays, and dim the lamps before they turn off. Older shapes are dropped.
 """
 from __future__ import annotations
 
@@ -279,6 +281,32 @@ def _still(value: Any) -> int:
     return min(number, 24 * 60)
 
 
+def bounded(value: Any, default: int, low: int, high: int) -> int:
+    """A whole number from ``low`` to ``high``. Missing, invalid, or out of range uses the default."""
+    if value in (None, ""):
+        return default
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    if isinstance(value, float) and not value.is_integer():
+        return default
+    number = int(value)
+    if number < low or number > high:
+        return default
+    return number
+
+
+# Night light and steps: defaults and limits, shared with the form.
+NIGHT_LIGHT_START = "23:00"
+NIGHT_LIGHT_END = "07:30"
+NIGHT_LIGHT_BRIGHTNESS = 30
+NIGHT_LIGHT_COLOR_TEMP = 2200
+STEP_COUNT = 3
+STEP_PERCENT = 15
+STEP_INTERVAL = 30
+STEP_COUNT_MAX = 10
+STEP_INTERVAL_MAX = 3600
+
+
 def _entry_seconds(value: Any, default: int) -> int:
     """Seconds before lamps turn on. Missing or invalid uses the default. Zero is immediate."""
     if value in (None, ""):
@@ -350,6 +378,15 @@ def _zone(raw: Any, used: set[str]) -> dict | None:
         "night_entry_delay": _entry_seconds(raw.get("night_entry_delay"), 5),
         "active_hours": raw.get("active_hours") is True,
         "active_windows": zone_windows(raw),
+        "night_light": raw.get("night_light") is True,
+        "night_light_start": _clock(raw.get("night_light_start"), NIGHT_LIGHT_START),
+        "night_light_end": _clock(raw.get("night_light_end"), NIGHT_LIGHT_END),
+        "night_light_brightness": bounded(raw.get("night_light_brightness"), NIGHT_LIGHT_BRIGHTNESS, 1, 100),
+        "night_light_color_temp": bounded(raw.get("night_light_color_temp"), NIGHT_LIGHT_COLOR_TEMP, 1000, 10000),
+        "steps": raw.get("steps") is True,
+        "step_count": bounded(raw.get("step_count"), STEP_COUNT, 1, STEP_COUNT_MAX),
+        "step_percent": bounded(raw.get("step_percent"), STEP_PERCENT, 1, 100),
+        "step_interval": bounded(raw.get("step_interval"), STEP_INTERVAL, 1, STEP_INTERVAL_MAX),
     }
 
 

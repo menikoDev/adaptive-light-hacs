@@ -20,7 +20,11 @@
       "bad_color_temp": "Enter a color temperature from 1000 to 10000 K",
       "bad_factor": "Enter a radiation factor of zero or more",
       "bad_active_window": "Enter both From and To. Equal times are not a window.",
-      "bad_entry_delay": "Enter the delay in seconds"
+      "bad_entry_delay": "Enter the delay in seconds",
+      "bad_percent": "Enter a percent from 1 to 100",
+      "bad_step_count": "Enter 1 to 10 steps",
+      "bad_step_interval": "Enter the interval in seconds, from 1 to 3600",
+      "bad_night_light_window": "From and Until must differ"
     },
     "abort": {
       "already_configured": "Outdoor light is already configured"
@@ -36,7 +40,7 @@
       },
       "zone": {
         "title": "Zone",
-        "description": "One zone, on its own. When someone is present, these lamps turn on when the weighted average of the lux estimate over the window is below the threshold, and turn off when that average rises above the threshold. Newer samples weigh more. A falling average does not turn them off. The window defaults to 10 minutes. Threshold 0 follows presence only. When all sensors have been off for the timeout, the lamps turn off. The groups below set the color, the brightness, the hours when the zone is active, and night mode. Turn on Use these hours to stop the zone turning lamps on or taking shared lamps outside its windows. Each window is a numbered group with From and To. Fill the next empty group to add one. Groups are ordered by start time. Off, or an empty list, means always. A window may cross midnight. Night mode is separate: inside its own window, lamps turn off after the still period when no presence sensor changes state, in this zone or another, and turn on again when any of those sensors changes. A sensor that stays on does not count. Another zone is added as another entry.",
+        "description": "One zone: its lamps, its presence sensors, and when they turn on and off. Each field and group below says what it does. Another zone is added as another entry.",
         "data": {
           "name": "Zone name",
           "lamps": "Lamps",
@@ -57,14 +61,14 @@
           "entry_delay": "Day, s",
           "night_entry": "Use a night delay",
           "night_entry_delay": "Night, s",
-          "night": "Night mode",
+          "night": "Night auto-off",
           "night_start": "Night from",
           "night_end": "Night until",
           "night_still": "Still, min",
           "active_hours": "Use these hours",
           "color": "Color",
           "brightness_level": "Brightness",
-          "night_mode": "Night mode",
+          "night_mode": "Night auto-off",
           "group_1": "Group 1",
           "group_2": "Group 2",
           "group_3": "Group 3",
@@ -91,7 +95,16 @@
           "group_8_to": "To",
           "manual_change": "Manual changes",
           "respect_manual": "Keep my color while the lamp is on",
-          "remember_manual": "Remember my color after the lamp goes off"
+          "remember_manual": "Remember my color after the lamp goes off",
+          "night_light": "Night light",
+          "night_light_start": "From",
+          "night_light_end": "Until",
+          "night_light_brightness": "Brightness, %",
+          "night_light_color_temp": "Color temperature, K",
+          "steps": "Steps",
+          "step_count": "Number of steps",
+          "step_percent": "Change per step, %",
+          "step_interval": "Interval, s"
         },
         "sections": {
           "color": {
@@ -103,6 +116,10 @@
               "color_b": "Blue",
               "color_temp": "Color temperature, K",
               "hold_color": "Hold color"
+            },
+            "data_description": {
+              "color_temp": "Used when red, green, and blue are all empty.",
+              "hold_color": "On: the zone sends this color with every turn-on and asks Adaptive Lighting to leave the color alone."
             }
           },
           "brightness_level": {
@@ -111,6 +128,10 @@
             "data": {
               "brightness": "Brightness",
               "hold_brightness": "Hold brightness"
+            },
+            "data_description": {
+              "brightness": "0 to 255. 255 is full brightness.",
+              "hold_brightness": "On: the zone sends this level with every turn-on and asks Adaptive Lighting to leave the brightness alone."
             }
           },
           "active_hours": {
@@ -196,17 +217,59 @@
               "night_entry_delay": "Night, s"
             },
             "data_description": {
-              "night_entry": "Off uses the day delay at night. On uses the night delay while the night window is active."
+              "night_entry": "Off uses the day delay at night. On uses the night delay while the night window is active.",
+              "entry_delay": "Seconds a presence sensor must stay on before the lamps turn on. 0 is immediate. Example: 2.",
+              "night_entry_delay": "Used inside the Night auto-off window when the switch above is on. Example: 5."
+            }
+          },
+          "night_light": {
+            "name": "Night light",
+            "description": "Inside this window the zone turns lamps on dim and warm, in the same command, so they never flash at the old brightness. A lamp that comes on at full brightness without this zone, as a lamp with power-on level 254 does after a wall switch, stays bright until it goes off. Lamps already lit when the window starts keep their light. When it ends, lit lamps go back to Adaptive Lighting.",
+            "data": {
+              "night_light": "Night light",
+              "night_light_start": "From",
+              "night_light_end": "Until",
+              "night_light_brightness": "Brightness, %",
+              "night_light_color_temp": "Color temperature, K"
+            },
+            "data_description": {
+              "night_light": "Off: the fields below do nothing.",
+              "night_light_start": "Start of the window. It may cross midnight. Example: 23:00.",
+              "night_light_end": "End of the window. Example: 07:30.",
+              "night_light_brightness": "Percent of full brightness when a lamp turns on. Example: 30.",
+              "night_light_color_temp": "Lower is warmer. Example: 2200. A lamp that cannot go this low uses its warmest white."
+            }
+          },
+          "steps": {
+            "name": "Steps",
+            "description": "One set of numbers for two things. At night, while somebody stays, the night light grows one step brighter and 300 K cooler every interval, up to the number of steps. At any hour, when the off timeout ends, the lamps dim one step every interval and turn off after the last one, so you can come back in time: any presence brings the light back at once. Example: 3 steps of 15% every 30 s give 30 → 45 → 60 → 75% at night, and 90 s of dimming before off.",
+            "data": {
+              "steps": "Steps",
+              "step_count": "Number of steps",
+              "step_percent": "Change per step, %",
+              "step_interval": "Interval, s"
+            },
+            "data_description": {
+              "steps": "Off: the night light stays at its level, and lamps turn off at once after the timeout.",
+              "step_count": "From 1 to 10. Example: 3.",
+              "step_percent": "Percent of full brightness added or taken away per step. Dimming never goes below 1%. Example: 15.",
+              "step_interval": "Seconds between steps. Example: 30."
             }
           },
           "night_mode": {
-            "name": "Night mode",
+            "name": "Night auto-off",
             "description": "Inside this window, lamps turn off after the still period when no presence sensor changes state, in this zone or another. A sensor that stays on does not count. Any later change starts the period again and turns the lamps back on.",
             "data": {
-              "night": "Night mode",
+              "night": "Night auto-off",
               "night_start": "Night from",
               "night_end": "Night until",
               "night_still": "Still, min"
+            },
+            "data_description": {
+              "night": "Off: the fields below do nothing.",
+              "night_start": "Start of the window. It may cross midnight.",
+              "night_end": "End of the window.",
+              "night_still": "Minutes with no presence-sensor change before the lamps turn off. Example: 60."
             }
           },
           "manual_change": {
@@ -221,6 +284,16 @@
               "remember_manual": "Off: the zone color comes back the next time the lamp turns on. On: your color comes back instead, until the next active hours start, the zone is switched off and on, or Home Assistant restarts."
             }
           }
+        },
+        "data_description": {
+          "name": "Shown in the zone's entity names and in the log.",
+          "lamps": "The lamps this zone turns on and off. A lamp may be in several zones: the zone with the higher priority takes it.",
+          "presence": "The zone is occupied while any of these sensors is on.",
+          "lux": "Optional. Without it the zone uses outdoor radiation, if that is set up, or presence alone.",
+          "threshold": "Lamps turn on when the weighted lux average over the window is below this, and off when it rises above. 0 follows presence only. Example: 50.",
+          "window": "Minutes of lux history in the average. Newer readings weigh more. Default: 10.",
+          "priority": "The higher number takes a lamp shared with another zone. Default: 0.",
+          "off_timeout": "Seconds after every presence sensor went off before the lamps turn off. With Steps on, dimming starts here. Example: 60."
         }
       },
       "outdoor": {
@@ -265,12 +338,16 @@
       "bad_color_temp": "Enter a color temperature from 1000 to 10000 K",
       "bad_factor": "Enter a radiation factor of zero or more",
       "bad_active_window": "Enter both From and To. Equal times are not a window.",
-      "bad_entry_delay": "Enter the delay in seconds"
+      "bad_entry_delay": "Enter the delay in seconds",
+      "bad_percent": "Enter a percent from 1 to 100",
+      "bad_step_count": "Enter 1 to 10 steps",
+      "bad_step_interval": "Enter the interval in seconds, from 1 to 3600",
+      "bad_night_light_window": "From and Until must differ"
     },
     "step": {
       "zone": {
         "title": "Zone",
-        "description": "One zone, on its own. When someone is present, these lamps turn on when the weighted average of the lux estimate over the window is below the threshold, and turn off when that average rises above the threshold. Newer samples weigh more. A falling average does not turn them off. The window defaults to 10 minutes. Threshold 0 follows presence only. When all sensors have been off for the timeout, the lamps turn off. The groups below set the color, the brightness, the hours when the zone is active, and night mode. Turn on Use these hours to stop the zone turning lamps on or taking shared lamps outside its windows. Each window is a numbered group with From and To. Fill the next empty group to add one. Groups are ordered by start time. Off, or an empty list, means always. A window may cross midnight. Night mode is separate: inside its own window, lamps turn off after the still period when no presence sensor changes state, in this zone or another, and turn on again when any of those sensors changes. A sensor that stays on does not count.",
+        "description": "One zone: its lamps, its presence sensors, and when they turn on and off. Each field and group below says what it does.",
         "data": {
           "name": "Zone name",
           "lamps": "Lamps",
@@ -291,14 +368,14 @@
           "entry_delay": "Day, s",
           "night_entry": "Use a night delay",
           "night_entry_delay": "Night, s",
-          "night": "Night mode",
+          "night": "Night auto-off",
           "night_start": "Night from",
           "night_end": "Night until",
           "night_still": "Still, min",
           "active_hours": "Use these hours",
           "color": "Color",
           "brightness_level": "Brightness",
-          "night_mode": "Night mode",
+          "night_mode": "Night auto-off",
           "group_1": "Group 1",
           "group_2": "Group 2",
           "group_3": "Group 3",
@@ -325,7 +402,16 @@
           "group_8_to": "To",
           "manual_change": "Manual changes",
           "respect_manual": "Keep my color while the lamp is on",
-          "remember_manual": "Remember my color after the lamp goes off"
+          "remember_manual": "Remember my color after the lamp goes off",
+          "night_light": "Night light",
+          "night_light_start": "From",
+          "night_light_end": "Until",
+          "night_light_brightness": "Brightness, %",
+          "night_light_color_temp": "Color temperature, K",
+          "steps": "Steps",
+          "step_count": "Number of steps",
+          "step_percent": "Change per step, %",
+          "step_interval": "Interval, s"
         },
         "sections": {
           "color": {
@@ -337,6 +423,10 @@
               "color_b": "Blue",
               "color_temp": "Color temperature, K",
               "hold_color": "Hold color"
+            },
+            "data_description": {
+              "color_temp": "Used when red, green, and blue are all empty.",
+              "hold_color": "On: the zone sends this color with every turn-on and asks Adaptive Lighting to leave the color alone."
             }
           },
           "brightness_level": {
@@ -345,6 +435,10 @@
             "data": {
               "brightness": "Brightness",
               "hold_brightness": "Hold brightness"
+            },
+            "data_description": {
+              "brightness": "0 to 255. 255 is full brightness.",
+              "hold_brightness": "On: the zone sends this level with every turn-on and asks Adaptive Lighting to leave the brightness alone."
             }
           },
           "active_hours": {
@@ -430,17 +524,59 @@
               "night_entry_delay": "Night, s"
             },
             "data_description": {
-              "night_entry": "Off uses the day delay at night. On uses the night delay while the night window is active."
+              "night_entry": "Off uses the day delay at night. On uses the night delay while the night window is active.",
+              "entry_delay": "Seconds a presence sensor must stay on before the lamps turn on. 0 is immediate. Example: 2.",
+              "night_entry_delay": "Used inside the Night auto-off window when the switch above is on. Example: 5."
+            }
+          },
+          "night_light": {
+            "name": "Night light",
+            "description": "Inside this window the zone turns lamps on dim and warm, in the same command, so they never flash at the old brightness. A lamp that comes on at full brightness without this zone, as a lamp with power-on level 254 does after a wall switch, stays bright until it goes off. Lamps already lit when the window starts keep their light. When it ends, lit lamps go back to Adaptive Lighting.",
+            "data": {
+              "night_light": "Night light",
+              "night_light_start": "From",
+              "night_light_end": "Until",
+              "night_light_brightness": "Brightness, %",
+              "night_light_color_temp": "Color temperature, K"
+            },
+            "data_description": {
+              "night_light": "Off: the fields below do nothing.",
+              "night_light_start": "Start of the window. It may cross midnight. Example: 23:00.",
+              "night_light_end": "End of the window. Example: 07:30.",
+              "night_light_brightness": "Percent of full brightness when a lamp turns on. Example: 30.",
+              "night_light_color_temp": "Lower is warmer. Example: 2200. A lamp that cannot go this low uses its warmest white."
+            }
+          },
+          "steps": {
+            "name": "Steps",
+            "description": "One set of numbers for two things. At night, while somebody stays, the night light grows one step brighter and 300 K cooler every interval, up to the number of steps. At any hour, when the off timeout ends, the lamps dim one step every interval and turn off after the last one, so you can come back in time: any presence brings the light back at once. Example: 3 steps of 15% every 30 s give 30 → 45 → 60 → 75% at night, and 90 s of dimming before off.",
+            "data": {
+              "steps": "Steps",
+              "step_count": "Number of steps",
+              "step_percent": "Change per step, %",
+              "step_interval": "Interval, s"
+            },
+            "data_description": {
+              "steps": "Off: the night light stays at its level, and lamps turn off at once after the timeout.",
+              "step_count": "From 1 to 10. Example: 3.",
+              "step_percent": "Percent of full brightness added or taken away per step. Dimming never goes below 1%. Example: 15.",
+              "step_interval": "Seconds between steps. Example: 30."
             }
           },
           "night_mode": {
-            "name": "Night mode",
+            "name": "Night auto-off",
             "description": "Inside this window, lamps turn off after the still period when no presence sensor changes state, in this zone or another. A sensor that stays on does not count. Any later change starts the period again and turns the lamps back on.",
             "data": {
-              "night": "Night mode",
+              "night": "Night auto-off",
               "night_start": "Night from",
               "night_end": "Night until",
               "night_still": "Still, min"
+            },
+            "data_description": {
+              "night": "Off: the fields below do nothing.",
+              "night_start": "Start of the window. It may cross midnight.",
+              "night_end": "End of the window.",
+              "night_still": "Minutes with no presence-sensor change before the lamps turn off. Example: 60."
             }
           },
           "manual_change": {
@@ -455,6 +591,16 @@
               "remember_manual": "Off: the zone color comes back the next time the lamp turns on. On: your color comes back instead, until the next active hours start, the zone is switched off and on, or Home Assistant restarts."
             }
           }
+        },
+        "data_description": {
+          "name": "Shown in the zone's entity names and in the log.",
+          "lamps": "The lamps this zone turns on and off. A lamp may be in several zones: the zone with the higher priority takes it.",
+          "presence": "The zone is occupied while any of these sensors is on.",
+          "lux": "Optional. Without it the zone uses outdoor radiation, if that is set up, or presence alone.",
+          "threshold": "Lamps turn on when the weighted lux average over the window is below this, and off when it rises above. 0 follows presence only. Example: 50.",
+          "window": "Minutes of lux history in the average. Newer readings weigh more. Default: 10.",
+          "priority": "The higher number takes a lamp shared with another zone. Default: 0.",
+          "off_timeout": "Seconds after every presence sensor went off before the lamps turn off. With Steps on, dimming starts here. Example: 60."
         }
       },
       "outdoor": {
