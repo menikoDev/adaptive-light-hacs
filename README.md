@@ -98,7 +98,9 @@ A light level you set by hand during the night is kept while the lamp is on and 
 
 #### Wall switch
 
-A plain wall switch cuts the lamp's power. A lamp with a power-on level of 254, such as an IKEA Matter bulb, comes back at full brightness by itself. Inside the night light window, a lamp that comes on at brightness 250 or more without this zone sending it there counts as a wall switch. The zone leaves that lamp bright, tells Adaptive Lighting the lamp is under manual control, and does nothing more until the lamp goes off. A lamp that was lit dim and jumps to full brightness counts too. The off timeout still turns it off when nobody is there.
+A plain wall switch cuts the lamp's power. A lamp with a power-on level of 254, such as an IKEA Matter bulb, comes back at full brightness by itself. Inside the night light window, a lamp that comes on at brightness 250 or more without this zone sending it there counts as a wall switch. The zone leaves that lamp bright, tells Adaptive Lighting the lamp is under manual control, and does nothing more until the lamp goes off. A lamp that was lit dim and jumps to full brightness counts too. The mark ends when the lamp goes off, when it becomes unavailable because the switch cut its power, or when the night light window ends; then the lamp goes back to Adaptive Lighting.
+
+The off timeout still turns it off when nobody is there. At any hour, a lamp a wall switch lit starts the off timeout at once if no presence sensor sees anybody, so it does not stay on until a sensor happens to change.
 
 ### Steps
 
