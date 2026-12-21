@@ -581,15 +581,19 @@ def test_zone_form_groups_are_labeled_in_english_and_russian():
         "color": "Color",
         "brightness_level": "Brightness",
         "active_hours": "Active hours",
-        "night_mode": "Night mode",
+        "night_mode": "Night auto-off",
         "entry": "Entry delay",
+        "night_light": "Night light",
+        "steps": "Steps",
     }
     russian = {
         "color": "Цвет",
         "brightness_level": "Яркость",
         "active_hours": "Активные часы",
-        "night_mode": "Ночной режим",
+        "night_mode": "Ночное автовыключение",
         "entry": "Задержка включения",
+        "night_light": "Ночной свет",
+        "steps": "Шаги",
     }
     for flow in ("config", "options"):
         sections = en[flow]["step"]["zone"]["sections"]
@@ -612,7 +616,7 @@ def test_zone_form_groups_are_labeled_in_english_and_russian():
         russian_data = ru[flow]["step"]["zone"]["data"]
         assert data["color"] == "Color" and russian_data["color"] == "Цвет"
         assert data["brightness_level"] == "Brightness" and russian_data["brightness_level"] == "Яркость"
-        assert data["night_mode"] == "Night mode" and russian_data["night_mode"] == "Ночной режим"
+        assert data["night_mode"] == "Night auto-off" and russian_data["night_mode"] == "Ночное автовыключение"
         assert data["color"] != "color" and russian_data["night_mode"] != "night_mode"
         for number in range(1, 9):
             assert sections[f"group_{number}"]["name"] == f"Group {number}"
@@ -644,6 +648,12 @@ def test_zone_form_groups_are_labeled_in_english_and_russian():
         assert sections["entry"]["data_description"]["night_entry"]
         assert translated["entry"]["data_description"]["night_entry"]
         assert sections["entry"]["data_description"]["night_entry"] != translated["entry"]["data_description"]["night_entry"]
+        # Every field on the zone form explains itself, in both languages.
+        top = en[flow]["step"]["zone"]["data_description"]
+        for field in ("name", "lamps", "presence", "lux", "threshold", "window", "priority", "off_timeout"):
+            assert top[field] and top[field] != ru[flow]["step"]["zone"]["data_description"][field]
+        for group in ("night_light", "steps"):
+            assert set(sections[group]["data_description"]) == set(sections[group]["data"])
 
     def keys(obj, prefix=""):
         found = set()
@@ -662,6 +672,8 @@ def test_zone_form_groups_are_labeled_in_english_and_russian():
             "name", "lamps", "presence", "lux", "threshold", "window", "priority", "off_timeout",
             "entry", "entry_delay", "night_entry", "night_entry_delay",
             "color", "brightness_level", "night_mode", "active_hours",
+            "night_light", "night_light_start", "night_light_end", "night_light_brightness", "night_light_color_temp",
+            "steps", "step_count", "step_percent", "step_interval",
             *[f"group_{number}" for number in range(1, 9)],
             *[f"group_{number}_{side}" for number in range(1, 9) for side in ("from", "to")],
         ],
@@ -677,7 +689,7 @@ def test_zone_form_groups_are_labeled_in_english_and_russian():
         "need_name", "need_lamps", "bad_lamp", "need_presence", "bad_presence", "bad_timeout",
         "bad_lux", "bad_threshold", "bad_window", "bad_color", "bad_color_temp", "bad_brightness",
         "bad_active_window", "bad_entry_delay", "bad_factor", "need_color", "bad_duration", "bad_return", "need_zone",
-        "duplicate_key",
+        "duplicate_key", "bad_percent", "bad_step_count", "bad_step_interval", "bad_night_light_window",
     ):
         for catalog in (en, ru):
             for flow in ("config", "options"):

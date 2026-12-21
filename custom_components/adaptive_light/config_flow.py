@@ -13,6 +13,10 @@ from homeassistant.helpers import selector as sel
 from homeassistant.util import slugify
 
 from .const import CONF_CONFIG, DOMAIN
+from .model import (
+    NIGHT_LIGHT_BRIGHTNESS, NIGHT_LIGHT_COLOR_TEMP, NIGHT_LIGHT_END, NIGHT_LIGHT_START, STEP_COUNT, STEP_COUNT_MAX,
+    STEP_INTERVAL, STEP_INTERVAL_MAX, STEP_PERCENT,
+)
 from .model import WINDOW_SLOTS, empty_config, normalise, outdoor_block, rgb_channels, unique_key, validate, windows_from_numbered, zone_windows
 from .momentary import keep_section, parse_actions, write_action
 
@@ -112,7 +116,19 @@ def _timeout(value: Any) -> int | None:
     return number
 
 
-_GROUPS = ("color", "brightness_level", "manual_change", "active_hours", "night_mode", "entry")
+_GROUPS = ("color", "brightness_level", "manual_change", "active_hours", "night_mode", "entry", "night_light", "steps")
+
+
+def _ranged(user_input: dict, key: str, default: int, low: int, high: int, errors: dict, code: str) -> int:
+    """A whole number from ``low`` to ``high``. Empty uses the default. Anything else is an error."""
+    value = user_input.get(key)
+    if value in (None, ""):
+        return default
+    number = _timeout(value)
+    if number is None or number < low or number > high:
+        errors[key] = code
+        return default
+    return number
 
 
 def _group(key: str, fields: dict):
@@ -308,6 +324,49 @@ class _Fields:
             sel.NumberSelector(sel.NumberSelectorConfig(min=1, max=720, step=1, unit_of_measurement="min", mode=sel.NumberSelectorMode.BOX)),
             current.get("night_still", 60),
         )
+        night_light, night_light_sel = self._field("night_light", sel.BooleanSelector(), current.get("night_light") is True)
+        nl_start, nl_start_sel = self._field(
+            "night_light_start", sel.TimeSelector(), current.get("night_light_start") or NIGHT_LIGHT_START,
+        )
+        nl_end, nl_end_sel = self._field(
+            "night_light_end", sel.TimeSelector(), current.get("night_light_end") or NIGHT_LIGHT_END,
+        )
+        nl_bright, nl_bright_sel = self._field(
+            "night_light_brightness",
+            sel.NumberSelector(sel.NumberSelectorConfig(
+                min=1, max=100, step=1, unit_of_measurement="%", mode=sel.NumberSelectorMode.SLIDER,
+            )),
+            current.get("night_light_brightness") or NIGHT_LIGHT_BRIGHTNESS,
+        )
+        nl_kelvin, nl_kelvin_sel = self._field(
+            "night_light_color_temp",
+            sel.ColorTempSelector(sel.ColorTempSelectorConfig(
+                unit=sel.ColorTempSelectorUnit.KELVIN, min=1500, max=6500,
+            )),
+            current.get("night_light_color_temp") or NIGHT_LIGHT_COLOR_TEMP,
+        )
+        steps, steps_sel = self._field("steps", sel.BooleanSelector(), current.get("steps") is True)
+        step_count, step_count_sel = self._field(
+            "step_count",
+            sel.NumberSelector(sel.NumberSelectorConfig(
+                min=1, max=STEP_COUNT_MAX, step=1, mode=sel.NumberSelectorMode.BOX,
+            )),
+            current.get("step_count") or STEP_COUNT,
+        )
+        step_percent, step_percent_sel = self._field(
+            "step_percent",
+            sel.NumberSelector(sel.NumberSelectorConfig(
+                min=1, max=100, step=1, unit_of_measurement="%", mode=sel.NumberSelectorMode.BOX,
+            )),
+            current.get("step_percent") or STEP_PERCENT,
+        )
+        step_interval, step_interval_sel = self._field(
+            "step_interval",
+            sel.NumberSelector(sel.NumberSelectorConfig(
+                min=1, max=STEP_INTERVAL_MAX, step=1, unit_of_measurement="s", mode=sel.NumberSelectorMode.BOX,
+            )),
+            current.get("step_interval") or STEP_INTERVAL,
+        )
         use_hours, use_hours_sel = self._field(
             "active_hours", sel.BooleanSelector(), current.get("active_hours") is True,
         )
@@ -327,6 +386,13 @@ class _Fields:
         night_key, night_section = _group("night_mode", {
             night: night_sel, start: start_sel, end: end_sel, still: still_sel,
         })
+        night_light_key, night_light_section = _group("night_light", {
+            night_light: night_light_sel, nl_start: nl_start_sel, nl_end: nl_end_sel,
+            nl_bright: nl_bright_sel, nl_kelvin: nl_kelvin_sel,
+        })
+        steps_key, steps_section = _group("steps", {
+            steps: steps_sel, step_count: step_count_sel, step_percent: step_percent_sel, step_interval: step_interval_sel,
+        })
         entry_key, entry_section = _group("entry", {
             day_delay: day_delay_sel, night_entry: night_entry_sel, night_delay: night_delay_sel,
         })
@@ -334,7 +400,8 @@ class _Fields:
             name: name_sel, lamps: lamp_sel, presence: presence_sel, lux: lux_sel, threshold: threshold_sel, window: window_sel,
             priority: priority_sel, timeout: timeout_sel, entry_key: entry_section,
             color_key: color_section, bright_key: bright_section, manual_key: manual_section,
-            hours_key: hours_section, **groups, night_key: night_section,
+            hours_key: hours_section, **groups, night_light_key: night_light_section, steps_key: steps_section,
+            night_key: night_section,
         })
 
     def _parse(self, user_input: dict) -> tuple[dict | None, dict]:
@@ -421,6 +488,19 @@ class _Fields:
             still = 60
         if still < 1:
             errors["night_still"] = "bad_timeout"
+        night_light_start = _hhmm(user_input.get("night_light_start")) or NIGHT_LIGHT_START
+        night_light_end = _hhmm(user_input.get("night_light_end")) or NIGHT_LIGHT_END
+        if night_light_start == night_light_end:
+            errors["night_light_end"] = "bad_night_light_window"
+        night_light_brightness = _ranged(
+            user_input, "night_light_brightness", NIGHT_LIGHT_BRIGHTNESS, 1, 100, errors, "bad_percent",
+        )
+        night_light_color_temp = _ranged(
+            user_input, "night_light_color_temp", NIGHT_LIGHT_COLOR_TEMP, 1000, 10000, errors, "bad_color_temp",
+        )
+        step_count = _ranged(user_input, "step_count", STEP_COUNT, 1, STEP_COUNT_MAX, errors, "bad_step_count")
+        step_percent = _ranged(user_input, "step_percent", STEP_PERCENT, 1, 100, errors, "bad_percent")
+        step_interval = _ranged(user_input, "step_interval", STEP_INTERVAL, 1, STEP_INTERVAL_MAX, errors, "bad_step_interval")
         if errors:
             return None, errors
         coefficient = 1
@@ -438,6 +518,11 @@ class _Fields:
             "night": night, "night_start": start, "night_end": end, "night_still": still,
             "entry_delay": entry_delay, "night_entry": night_entry, "night_entry_delay": night_entry_delay,
             "active_hours": active_hours, "active_windows": active_windows,
+            "night_light": user_input.get("night_light") is True,
+            "night_light_start": night_light_start, "night_light_end": night_light_end,
+            "night_light_brightness": night_light_brightness, "night_light_color_temp": night_light_color_temp,
+            "steps": user_input.get("steps") is True,
+            "step_count": step_count, "step_percent": step_percent, "step_interval": step_interval,
         }, {}
 
     def _store(self, parsed: dict) -> str:

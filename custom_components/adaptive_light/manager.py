@@ -8,27 +8,35 @@ from __future__ import annotations
 import time
 from typing import Any, Callable
 
-from .bus import own_context, shared_bus
-from .const import DOMAIN
-from .control import decide, in_night_window, next_average_change, weighted_average
-from .events import emit
-from .model import Config, outdoor_block
+from .bus import own_context
+from .control import decide, in_night_window, in_windows as _in_windows, next_average_change, weighted_average
+from .decision_log import DecisionLogMixin
+from .light import (  # noqa: F401  (_service_color is imported from here by tests)
+    _adaptive_lighting_context, _group_lamps, _light_close, _manual_control, _reported_light, _service_color,
+    _with_lamp_light,
+)
+from .manual_color import MANUAL_GUARD_S
+from .manual_color import ManualColorMixin
+from .model import Config
+from .night_light import (
+    TRANSITION_S, WALL_SWITCH_LEVEL, dim_index, dim_level, next_stage, night_fields, night_light_on, steps_on, wall_switch,
+)
 from .persistence import MANUAL_OFF_EPOCH, PersistedState
+from .sharing import SharingMixin
+from .sources import _reading, controller_outdoor  # noqa: F401
 
 _SERVICE = {"on": "turn_on", "off": "turn_off"}
 
 # Somebody else turns a dark lamp on and it is off again this soon: a script signalled
 # with it. Nobody switched off a lamp the zone was holding on.
 SIGNAL_S = 3.0
-# A lamp report this soon after the zone's own command is the lamp settling, not a hand change.
-MANUAL_GUARD_S = 3.0
 
 # The longest sleep until the edge of the active hours, in minutes. Past it the zone only
 # looks at the clock again, so a daylight saving change cannot hide the edge for long.
 HOURS_CHECK_MIN = 60
 
 
-class AdaptiveLightManager:
+class AdaptiveLightManager(SharingMixin, ManualColorMixin, DecisionLogMixin):
     def __init__(self, hass, raw: dict, store=None, now: Callable[[], float] | None = None, local_now: Callable | None = None) -> None:
         self.hass = hass
         self.cfg = Config.from_dict(raw)
@@ -65,6 +73,12 @@ class AdaptiveLightManager:
         # manager last sent a lamp its held light.
         self._manual_light: dict[tuple[str, str], dict] = {}
         self._sent_at: dict[str, float] = {}
+        # Night light: per zone, the step reached and when. Lamps a wall switch powered at
+        # night. Dimming before off: when it started, the step reached, each lamp's level.
+        self._night: dict[str, dict] = {}
+        self._wall: set[str] = set()
+        self._soft: dict[str, dict] = {}
+        self._sent_level: dict[str, tuple[float, int | None]] = {}
         self._stopped = False
         self._lamps = {entity for spec in self.cfg.zones.values() for entity in spec["lamps"]}
         self._remember_lamps()
@@ -209,6 +223,7 @@ class AdaptiveLightManager:
         if not self.enabled.get(zone, True):
             self._log_decision(zone, "disabled", "disabled")
             self._off_since.pop(zone, None)
+            self._soft.pop(zone, None)
             self._notify()
             return "disabled"
         if not self._in_active_hours(spec):
@@ -223,6 +238,7 @@ class AdaptiveLightManager:
         self._leftover.pop(zone, None)
         if not spec.get("night"):
             self._night_hold.discard(zone)
+        await self._night_light_edge(zone, spec)
         if self._night_quiet(zone, spec):
             self._off_since.pop(zone, None)
             self._log_decision(zone, "off", "night-mode")
@@ -290,6 +306,24 @@ class AdaptiveLightManager:
         else:
             reason = "average-at-threshold"
         self._recheck.discard(zone)
+        if zone in self._soft:
+            # Somebody came back while the lamps were dimming: the light returns at once.
+            if occupied:
+                result = await self._soft_restore(zone)
+            else:
+                result = await self._soft_step(zone, spec)
+            self._notify()
+            return result
+        if command == "off" and reason == "timeout" and self._start_soft(zone, spec):
+            result = await self._soft_step(zone, spec)
+            self._notify()
+            return result
+        if command == "on" and zone in self._night:
+            session = self._night[zone]
+            stage = next_stage(spec, session["stage"], session["stage_at"], self.now(), occupied)
+            if stage != session["stage"]:
+                session.update(stage=stage, stage_at=self.now())
+                reason = "night-step"
         self._log_decision(zone, command if command in _SERVICE else "wait", reason)
         if command in _SERVICE:
             await self._set_lamps(zone, spec["lamps"], command, reason)
@@ -335,37 +369,6 @@ class AdaptiveLightManager:
             if not (mgr is self and other == zone)
         )
 
-    def _bus(self) -> dict:
-        return shared_bus(self.hass)
-
-    def _peers(self) -> list["AdaptiveLightManager"]:
-        peers: list[AdaptiveLightManager] = []
-        data = getattr(self.hass, "data", None)
-        if isinstance(data, dict):
-            bucket = data.get(DOMAIN)
-            if isinstance(bucket, dict):
-                for mgr in bucket.values():
-                    if isinstance(mgr, AdaptiveLightManager):
-                        peers.append(mgr)
-        if all(mgr is not self for mgr in peers):
-            peers.append(self)
-        return peers
-
-    def _share_manual(self, entity: str, blocked: bool) -> None:
-        for mgr in self._peers():
-            if entity not in mgr._lamps:
-                continue
-            before = entity in mgr.manual_off
-            if blocked:
-                mgr.manual_off.add(entity)
-            else:
-                mgr.manual_off.discard(entity)
-                mgr._block_logged.discard(entity)
-            if mgr is not self and before != (entity in mgr.manual_off):
-                mgr.save()
-
-    def _manual_blocked(self, entity: str) -> bool:
-        return any(entity in mgr.manual_off for mgr in self._peers() if entity in mgr._lamps or mgr is self)
 
     def _timeout_pending(self, zone: str) -> bool:
         since = self._off_since.get(zone)
@@ -391,6 +394,10 @@ class AdaptiveLightManager:
         windows = spec.get("active_windows") or []
         if spec.get("active_hours") is not True or not windows:
             return None
+        return self._edge_delay(windows)
+
+    def _edge_delay(self, windows: list[dict]) -> float:
+        """Seconds until the time enters or leaves ``windows``, at most ``HOURS_CHECK_MIN`` minutes."""
         current = self._local()
         minute = current.hour * 60 + current.minute
         inside = _in_windows(windows, current.hour, current.minute)
@@ -410,72 +417,9 @@ class AdaptiveLightManager:
             or zone in self._night_hold
             or self._timeout_pending(zone)
             or zone in self._lux_hold
+            or zone in self._soft
         )
 
-    def _owner_of(self, lamp: str):
-        rows = []
-        for mgr in self._peers():
-            for zone, spec in mgr.cfg.zones.items():
-                if mgr._stopped:
-                    continue
-                if lamp not in spec["lamps"] or not mgr.enabled.get(zone, True):
-                    continue
-                if not mgr._in_active_hours(spec):
-                    continue
-                rows.append((int(spec.get("priority") or 0), zone, mgr, mgr.is_active(zone)))
-        if not rows:
-            return None
-        active = [row for row in rows if row[3]]
-        pool = active or rows
-        pool.sort(key=lambda row: (-row[0], row[1]))
-        _rank, zone, mgr, _active = pool[0]
-        return mgr, zone
-
-    def _zone_spec(self, ident) -> dict | None:
-        if not isinstance(ident, tuple) or len(ident) != 2:
-            return None
-        mgr_id, zone = ident
-        for mgr in self._peers():
-            if id(mgr) == mgr_id:
-                return mgr.cfg.zones.get(zone)
-        return None
-
-    def _owns(self, zone: str, lamp: str) -> bool:
-        found = self._owner_of(lamp)
-        return found is not None and found[0] is self and found[1] == zone
-
-    async def _handoff(self, zone: str) -> None:
-        spec = self.cfg.zones.get(zone)
-        if spec is None:
-            return
-        owners = self._bus()["owners"]
-        for lamp in spec["lamps"]:
-            found = self._owner_of(lamp)
-            ident = None if found is None else (id(found[0]), found[1])
-            seen = lamp in owners
-            prev = owners.get(lamp)
-            if seen and prev == ident:
-                continue
-            owners[lamp] = ident
-            old = prev[1] if isinstance(prev, tuple) else "-"
-            new = ident[1] if ident is not None else "-"
-            if old != new:
-                self._emit(new if new != "-" else old, lamp, old, new, "owner")
-            # The zone that let go may have locked the color in Adaptive Lighting.
-            # The zone that receives the lamp does not hold color, so that lock has
-            # to come off. Otherwise the lamp stays the previous RGB.
-            if (
-                found is not None
-                and _sends_color(self._zone_spec(prev))
-                and not _sends_color(found[0].cfg.zones.get(found[1]))
-            ):
-                await self._mark_adaptive_lighting([lamp], False)
-            if found is None or (found[0] is self and found[1] == zone):
-                continue
-            if found[0] is self:
-                self._again.add(found[1])
-            else:
-                await found[0].apply(found[1])
 
     def _presence_changed(self) -> bool:
         """True when a presence sensor changed state. The first reading is not a change, and a steady on is not one either."""
@@ -572,10 +516,15 @@ class AdaptiveLightManager:
 
     async def _set_lamps(self, zone: str, lamps: list[str], want: str, reason: str, owned: bool = True) -> None:
         spec = self.cfg.zones.get(zone) or {}
-        color_fields = _service_color(spec) if want == "on" else {}
+        if want == "on":
+            self._maybe_start_night(zone, spec, lamps, owned)
+        color_fields = self._zone_fields(zone) if want == "on" else {}
         planned: list[tuple[str, dict]] = []
         for entity in lamps:
             if owned and not self._owns(zone, entity):
+                continue
+            if want == "on" and entity in self._wall:
+                # A wall switch powered it at night: it stays bright until it goes off.
                 continue
             current = self._lamp_state(entity)
             held = self._held_for(zone, entity, color_fields) if want == "on" else {}
@@ -588,6 +537,8 @@ class AdaptiveLightManager:
             ):
                 continue
             fields = _with_lamp_light(held, self._light_for_turn(entity)) if want == "on" else {}
+            if want == "on" and current == "on" and zone in self._night:
+                fields["transition"] = TRANSITION_S
             facts = self._service_facts(zone, entity, want, fields)
             if want == "on" and self._manual_blocked(entity):
                 if entity not in self._block_logged:
@@ -605,6 +556,7 @@ class AdaptiveLightManager:
                     mgr._expect[entity] = want
             if want == "on":
                 self._sent_at[entity] = self.now()
+                self._sent_level[entity] = (self.now(), _fields.get("brightness"))
         context = self._own_context()
         kwargs = {"context": context} if context is not None else {}
         manual = _manual_control(color_fields) if want == "on" else None
@@ -623,9 +575,193 @@ class AdaptiveLightManager:
                     await self.hass.services.async_call(
                         "light", "turn_on", {"entity_id": entities, **color_only}, **kwargs
                     )
-        if want == "off" and _manual_control(_service_color(spec)) is not None:
+        if want == "off" and _manual_control(self._zone_fields(zone)) is not None:
             released = [entity for entity, _fields in planned if self._lamp_state(entity) == "off"]
             await self._mark_adaptive_lighting(released, False)
+
+    def _zone_fields(self, zone: str) -> dict:
+        """What the zone sends with turn_on: the night step while night light runs, else the held light."""
+        spec = self.cfg.zones.get(zone) or {}
+        session = self._night.get(zone)
+        if session is not None:
+            return night_fields(spec, session["stage"])
+        return _service_color(spec)
+
+    def _night_light_now(self, spec: dict) -> bool:
+        hour, minute = self._clock()
+        return night_light_on(spec, hour, minute)
+
+    def _maybe_start_night(self, zone: str, spec: dict, lamps: list[str], owned: bool) -> None:
+        """Night light starts when the zone turns a dark lamp on inside the window.
+
+        Lamps that were already lit when the window began keep their light until they go off.
+        """
+        if zone in self._night or not self._night_light_now(spec):
+            return
+        if not any(
+            self._lamp_state(entity) != "on" and not self._manual_blocked(entity)
+            and (not owned or self._owns(zone, entity))
+            for entity in lamps
+        ):
+            return
+        self._night[zone] = {"stage": 0, "stage_at": self.now()}
+        self._emit(zone, zone, "day", "night-light", "night-light")
+
+    async def _night_light_edge(self, zone: str, spec: dict) -> None:
+        """At the end of the window, lit lamps go back to Adaptive Lighting (or to the held light).
+
+        That includes lamps a wall switch lit: the wall switch mark is for the night only.
+        """
+        if self._night_light_now(spec):
+            return
+        walled = [entity for entity in spec["lamps"] if entity in self._wall]
+        if zone not in self._night and not walled:
+            return
+        for mgr in self._peers():
+            mgr._wall.difference_update(walled)
+        self._end_night(zone)
+        self._emit(zone, zone, "night-light", "day", "night-light-end")
+        lit = [entity for entity in spec["lamps"] if self.is_on(entity) and self._owns(zone, entity)]
+        manual = _manual_control(_service_color(spec))
+        await self._mark_adaptive_lighting(lit, manual if manual is not None else False)
+
+    def _lamp_went_off(self, entity: str) -> None:
+        """A lamp went off: the wall switch mark goes, and a zone with every lamp off ends its night step and dimming."""
+        for mgr in self._peers():
+            mgr._wall.discard(entity)
+            for zone, spec in mgr.cfg.zones.items():
+                if entity in spec["lamps"] and all(mgr._lamp_state(lamp) != "on" for lamp in spec["lamps"]):
+                    mgr._end_night(zone)
+                    mgr._soft.pop(zone, None)
+
+    def _end_night(self, zone: str) -> None:
+        """Night light ends. A level set by hand during it does not carry into the next night,
+        unless the zone holds a light of its own, where Remember my color already decides."""
+        if self._night.pop(zone, None) is None:
+            return
+        if not _service_color(self.cfg.zones.get(zone) or {}):
+            self._forget_manual(zone, "night-light-end")
+
+    def _powered_on(self, entity: str, old, new) -> bool:
+        """The lamp came on, or jumped, to full brightness, and neither this integration nor
+        Adaptive Lighting sent that. A lamp with a power-on level of 254 does this on its own
+        when a wall switch gives it power."""
+        if _adaptive_lighting_context(new) or not wall_switch(old, new):
+            return False
+        for mgr in self._peers():
+            sent = mgr._sent_level.get(entity)
+            if sent is not None and self.now() - sent[0] < MANUAL_GUARD_S and (sent[1] or 0) >= WALL_SWITCH_LEVEL:
+                return False
+        return True
+
+    def _start_off_timer(self, entity: str) -> None:
+        """A wall switch lit the lamp, but no presence sensor has seen anybody yet.
+
+        The off timeout normally starts when the sensors go off. Here they may never change,
+        so it starts now. Any presence resets it as usual.
+        """
+        for zone, spec in self.cfg.zones.items():
+            if entity not in spec["lamps"] or not self.enabled.get(zone, True):
+                continue
+            if not self._in_active_hours(spec) or self.occupied(zone):
+                continue
+            if zone in self._off_since or zone in self._soft:
+                continue
+            self._off_since[zone] = self.now()
+            self._released.discard(zone)
+            self._emit(zone, entity, "-", "timeout", "power-on")
+            self._arm(zone)
+
+    async def _note_wall_switch(self, entity: str, old, new, powered: bool) -> bool:
+        """True when a wall switch powered the lamp at night. The zone then leaves it bright."""
+        if entity in self._wall:
+            return True
+        if not powered:
+            return False
+        zones = [zone for zone, spec in self.cfg.zones.items() if entity in spec["lamps"] and self._night_light_now(spec)]
+        if not zones:
+            return False
+        for mgr in self._peers():
+            if entity in mgr._lamps:
+                mgr._wall.add(entity)
+        brightness = (getattr(new, "attributes", None) or {}).get("brightness")
+        self._emit(zones[0], entity, "night-light", "wall-switch", "wall-switch", brightness=brightness)
+        await self._mark_adaptive_lighting([entity], True)
+        return True
+
+    def _start_soft(self, zone: str, spec: dict) -> bool:
+        """Begin dimming instead of turning off, when steps are on and an owned lamp is lit."""
+        if not steps_on(spec):
+            return False
+        base: dict[str, int] = {}
+        for entity in spec["lamps"]:
+            if not self.is_on(entity) or not self._owns(zone, entity):
+                continue
+            level = self._light_for_turn(entity).get("brightness")
+            base[entity] = int(level) if level else 255
+        if not base:
+            return False
+        self._soft[zone] = {"at": self.now(), "index": 0, "base": base}
+        return True
+
+    async def _soft_step(self, zone: str, spec: dict) -> str:
+        """The next dimming step, or off after the last one."""
+        soft = self._soft[zone]
+        index = dim_index(soft["at"], self.now(), spec)
+        lamps = [entity for entity in soft["base"] if self.is_on(entity) and self._owns(zone, entity)]
+        if index > int(spec.get("step_count") or 0) or not lamps:
+            self._log_decision(zone, "off", "soft-off")
+            await self._set_lamps(zone, lamps, "off", "soft-off")
+            self._soft.pop(zone, None)
+            await self._mark_adaptive_lighting([entity for entity in lamps if self._lamp_state(entity) == "off"], False)
+            return "off"
+        if index > soft["index"]:
+            if soft["index"] == 0:
+                # One call carries every mark. Night light already holds the color too.
+                manual = _manual_control({**self._zone_fields(zone), "brightness": 1})
+                await self._mark_adaptive_lighting([entity for entity in lamps if entity not in self._wall], manual)
+                await self._mark_adaptive_lighting([entity for entity in lamps if entity in self._wall], True)
+            soft["index"] = index
+            self._log_decision(zone, "dim", f"soft-off-{index}")
+            await self._send_light(zone, {
+                entity: {"brightness": dim_level(soft["base"][entity], spec, index), "transition": TRANSITION_S}
+                for entity in lamps
+            }, "soft-off")
+        return "dim"
+
+    async def _soft_restore(self, zone: str) -> str:
+        """Bring back the light the lamps had before dimming."""
+        soft = self._soft.pop(zone)
+        zone_fields = self._zone_fields(zone)
+        per_lamp: dict[str, dict] = {}
+        for entity, base in soft["base"].items():
+            if not self.is_on(entity) or not self._owns(zone, entity):
+                continue
+            if entity in self._wall:
+                fields = {"brightness": base}
+            else:
+                fields = _with_lamp_light(self._held_for(zone, entity, zone_fields), {"brightness": base})
+            fields["transition"] = TRANSITION_S
+            per_lamp[entity] = fields
+        self._log_decision(zone, "on", "soft-off-back")
+        await self._send_light(zone, per_lamp, "soft-off-back")
+        back = [entity for entity in per_lamp if entity not in self._wall]
+        manual = _manual_control(zone_fields)
+        await self._mark_adaptive_lighting(back, manual if manual is not None else False)
+        return "on"
+
+    async def _send_light(self, zone: str, per_lamp: dict[str, dict], reason: str) -> None:
+        """turn_on for lamps already lit, one call per distinct payload."""
+        if not per_lamp:
+            return
+        for entity, fields in per_lamp.items():
+            self._emit(zone, entity, "on", "on", reason, **self._service_facts(zone, entity, "on", fields))
+            self._sent_at[entity] = self.now()
+            self._sent_level[entity] = (self.now(), fields.get("brightness"))
+        context = self._own_context()
+        kwargs = {"context": context} if context is not None else {}
+        for fields, entities in _group_lamps(list(per_lamp.items())):
+            await self.hass.services.async_call("light", "turn_on", {"entity_id": entities, **fields}, **kwargs)
 
     def _own_context(self):
         context = own_context(self.hass)
@@ -696,6 +832,7 @@ class AdaptiveLightManager:
             for lamps in self._leftover.values():
                 lamps.discard(entity)
             self._forget_lamp_on_off(entity)
+            self._lamp_went_off(entity)
         previous = self._lamp_seen.get(entity)
         self._lamp_seen[entity] = new_state
         matched = any(mgr._expect.get(entity) == new_state for mgr in self._peers())
@@ -761,74 +898,6 @@ class AdaptiveLightManager:
                 return zone
         return ""
 
-    def _emit(self, zone: str, entity: str, old, new, reason: str, **facts) -> None:
-        emit(zone, entity, old, new, reason, self.now(), **facts)
-
-    def _service_facts(self, zone: str, entity: str, want: str, data: dict) -> dict:
-        spec = self.cfg.zones.get(zone) or {}
-        threshold = int(spec.get("threshold") or 0)
-        window_min = int(spec.get("window") or 10)
-        level = self.estimate(zone) if zone in self.cfg.zones else None
-        average = (
-            weighted_average(self._lux_samples.get(zone, []), self.now(), window_min * 60.0)
-            if threshold > 0 else None
-        )
-        found = self._owner_of(entity)
-        rgb = data.get("rgb_color")
-        if isinstance(rgb, list):
-            rgb = ",".join(str(part) for part in rgb)
-        elif "color_name" in data:
-            rgb = data["color_name"]
-        return {
-            "service": "turn_on" if want == "on" else "turn_off",
-            "rgb": rgb,
-            "kelvin": data.get("color_temp_kelvin"),
-            "brightness": data.get("brightness"),
-            "presence": "on" if zone in self.cfg.zones and self.occupied(zone) else "off",
-            "estimate": _logged_number(level),
-            "average": None if average is None else _logged_number(round(float(average), 2)),
-            "threshold": threshold,
-            "window": window_min,
-            "owner": found[1] if found else None,
-        }
-
-    def _log_value(self, zone: str, kind: str, entity: str, new: str, reason: str) -> None:
-        key = (zone, kind)
-        if key in self._log_state and self._log_state[key] == new:
-            return
-        old = self._log_state.get(key, "-")
-        self._log_state[key] = new
-        self._emit(zone, entity, old, new, reason)
-
-    def _log_enabled(self, zone: str) -> None:
-        new = "on" if self.enabled.get(zone, True) else "off"
-        self._log_value(zone, "enabled", f"switch.{zone}_enabled", new, "enabled")
-
-    def _log_occupied(self, zone: str) -> None:
-        new = "on" if self.occupied(zone) else "off"
-        self._log_value(zone, "occupied", f"binary_sensor.{zone}_occupied", new, "occupied")
-
-    def _log_estimate(self, zone: str, spec: dict, level: float | None) -> None:
-        new = "-" if level is None else f"{float(level):g}"
-        self._log_value(zone, "estimate", spec.get("lux") or "estimate", new, "estimate")
-
-    def _log_thresholds(self, zone: str, threshold: float, window_min: float) -> None:
-        self._log_value(zone, "thresholds", zone, f"threshold={threshold:g},window={window_min:g}", "thresholds")
-
-    def _log_decision(self, zone: str, new: str, reason: str) -> None:
-        if self._decision.get(zone) == new and self._decision_reason.get(zone) == reason:
-            return
-        old = self._decision.get(zone, "-")
-        self._decision[zone] = new
-        self._decision_reason[zone] = reason
-        self._emit(zone, zone, old, new, reason)
-
-    def _on_reason(self, zone: str, threshold: float, average: float | None) -> str:
-        if zone in self._recheck:
-            return "save-recheck"
-        if threshold > 0 and average is not None and average < threshold:
-            return "average-below"
-        return "presence"
 
     def cancel_timer(self, zone: str) -> None:
         cancel = self._timers.pop(zone, None)
@@ -875,6 +944,15 @@ class AdaptiveLightManager:
             delay = next_average_change(samples, self.now(), float(spec.get("threshold") or 0), window)
             if delay is not None:
                 delays.append(delay)
+        soft = self._soft.get(zone)
+        if soft is not None:
+            delays.append(soft["at"] + soft["index"] * float(spec.get("step_interval") or 30) - self.now())
+        session = self._night.get(zone)
+        if session is not None or any(entity in self._wall for entity in spec["lamps"]):
+            delays.append(self._edge_delay([{"start": spec["night_light_start"], "end": spec["night_light_end"]}]))
+        if session is not None:
+            if self.occupied(zone) and steps_on(spec) and session["stage"] < int(spec["step_count"]):
+                delays.append(session["stage_at"] + float(spec["step_interval"]) - self.now())
         pending = [item for item in delays if item > 0]
         return min(pending) if pending else None
 
@@ -883,13 +961,22 @@ class AdaptiveLightManager:
         new = event.data.get("new_state")
         if entity in self._lamps and new is not None:
             state = getattr(new, "state", None)
+            if state in ("unavailable", "unknown"):
+                # A wall switch cut the power. The lamp never reports off, so the mark goes here.
+                for mgr in self._peers():
+                    mgr._wall.discard(entity)
             caused = self._caused_by_us(new)
             self.note_lamp_change(entity, state, caused_by_us=caused)
             if state == "off" and caused:
                 await self._mark_adaptive_lighting([entity], False)
             elif state == "on" and not caused:
-                self._note_manual_light(entity, event.data.get("old_state"), new)
-                await self._rehold(entity)
+                old = event.data.get("old_state")
+                powered = self._powered_on(entity, old, new)
+                if not await self._note_wall_switch(entity, old, new, powered):
+                    self._note_manual_light(entity, old, new)
+                    await self._rehold(entity)
+                if powered:
+                    self._start_off_timer(entity)
         radiation, _factor = controller_outdoor(self.hass)
         for zone, spec in self.cfg.zones.items():
             if entity in spec["presence"] or entity == spec.get("lux") or (radiation and entity == radiation):
@@ -1005,408 +1092,3 @@ class AdaptiveLightManager:
             )
         except Exception:
             return
-
-    def _held_for(self, zone: str, entity: str, color_fields: dict) -> dict:
-        """The zone's held color and brightness, with a hand choice for this lamp in their place."""
-        if not color_fields:
-            return {}
-        spec = self.cfg.zones.get(zone) or {}
-        chosen = self._manual_light.get((zone, entity)) if spec.get("respect_manual") is not False else None
-        if not chosen:
-            return dict(color_fields)
-        data = dict(color_fields)
-        if any(key in chosen for key in _COLOR_KEYS):
-            for key in _COLOR_KEYS:
-                data.pop(key, None)
-        data.update(chosen)
-        return data
-
-    def _note_manual_light(self, entity: str, old, new) -> None:
-        """Keep a color or brightness a person set on a lamp the zone holds.
-
-        Only a lamp that was on and stays on counts. Reports from Adaptive Lighting, from
-        this integration, and the lamp settling just after our own command do not count,
-        and neither does a value close to what the zone already holds.
-        """
-        if old is None or getattr(old, "state", None) != "on" or getattr(new, "state", None) != "on":
-            return
-        if _adaptive_lighting_context(new) or self._caused_by_us(new):
-            return
-        last = max((mgr._sent_at.get(entity, float("-inf")) for mgr in self._peers()), default=float("-inf"))
-        if self.now() - last < MANUAL_GUARD_S:
-            return
-        found = self._owner_of(entity)
-        if found is None or found[0] is not self:
-            return
-        zone = found[1]
-        spec = self.cfg.zones.get(zone) or {}
-        if spec.get("respect_manual") is False:
-            return
-        held = _service_color(spec)
-        if not held:
-            return
-        chosen = _held_part(new, held)
-        if not chosen or chosen == _held_part(old, held):
-            return
-        if _light_close(new, self._held_for(zone, entity, held)):
-            return
-        self._manual_light[(zone, entity)] = chosen
-        self._emit(
-            zone, entity, "held", "manual", "manual-color",
-            rgb=",".join(str(part) for part in chosen["rgb_color"]) if "rgb_color" in chosen else None,
-            kelvin=chosen.get("color_temp_kelvin"), brightness=chosen.get("brightness"),
-        )
-
-    def _forget_manual(self, zone: str, reason: str) -> None:
-        for key in [key for key in self._manual_light if key[0] == zone]:
-            del self._manual_light[key]
-            self._emit(zone, key[1], "manual", "held", reason)
-
-    def _forget_lamp_on_off(self, entity: str) -> None:
-        """A lamp that went off forgets the hand color in zones that do not remember it."""
-        for mgr in self._peers():
-            for key in [key for key in mgr._manual_light if key[1] == entity]:
-                spec = mgr.cfg.zones.get(key[0]) or {}
-                if spec.get("remember_manual") is False:
-                    del mgr._manual_light[key]
-                    mgr._emit(key[0], entity, "manual", "held", "lamp-off")
-
-    async def _rehold(self, entity: str) -> None:
-        """Send the zone color again when something else repaints a lamp we still want on."""
-        found = self._owner_of(entity)
-        if found is None or found[0] is not self:
-            return
-        _mgr, zone = found
-        if zone not in self.cfg.zones or not self.is_active(zone):
-            return
-        fields = self._held_for(zone, entity, _service_color(self.cfg.zones[zone]))
-        if not fields or _color_matches(self.hass, entity, fields):
-            return
-        if _light_close(self.hass.states.get(entity), fields):
-            return
-        last = self._hold_sent.get(entity)
-        if last is not None and self.now() - last < 1:
-            return
-        self._hold_sent[entity] = self.now()
-        await self.apply(zone)
-
-
-def _in_windows(windows: list, hour: int, minute: int) -> bool:
-    return any(
-        in_night_window(hour, minute, window.get("start") or "", window.get("end") or "")
-        for window in windows
-        if isinstance(window, dict)
-    )
-
-
-def _logged_number(value):
-    if isinstance(value, float) and value.is_integer():
-        return int(value)
-    return value
-
-
-def _color_matches(hass, entity: str, fields: dict) -> bool:
-    """True when the lamp already shows the color and brightness we would send."""
-    state = hass.states.get(entity)
-    attrs = getattr(state, "attributes", None) or {}
-    if "color_temp_kelvin" in fields:
-        current = attrs.get("color_temp_kelvin")
-        if not isinstance(current, (int, float)) or isinstance(current, bool):
-            return False
-        if int(current) != int(fields["color_temp_kelvin"]):
-            return False
-    if "rgb_color" in fields:
-        current = attrs.get("rgb_color")
-        if tuple(current or ()) != tuple(fields["rgb_color"]):
-            return False
-    if "color_name" in fields:
-        return False
-    if "brightness" in fields:
-        current = attrs.get("brightness")
-        if not isinstance(current, (int, float)) or isinstance(current, bool):
-            return False
-        if int(current) != int(fields["brightness"]):
-            return False
-    return True
-
-
-_COLOR_KEYS = (
-    "rgb_color", "rgbw_color", "rgbww_color", "hs_color", "xy_color", "color_temp_kelvin", "color_name",
-)
-_MODE_COLOR = {
-    "rgb": "rgb_color",
-    "rgbw": "rgbw_color",
-    "rgbww": "rgbww_color",
-    "hs": "hs_color",
-    "xy": "xy_color",
-    "color_temp": "color_temp_kelvin",
-    "white": "color_temp_kelvin",
-}
-
-
-def _reported_light(state) -> dict[str, Any]:
-    """Color and brightness still on a lamp state. One color, matching its color mode."""
-    attrs = getattr(state, "attributes", None) or {}
-    data: dict[str, Any] = {}
-    brightness = _brightness_value(attrs.get("brightness"))
-    if brightness is not None:
-        data["brightness"] = brightness
-    mode = attrs.get("color_mode")
-    preferred = _MODE_COLOR.get(mode) if isinstance(mode, str) else None
-    order = (preferred,) if preferred else _COLOR_KEYS
-    seen = set()
-    for key in (*order, *_COLOR_KEYS):
-        if key in seen or key is None:
-            continue
-        seen.add(key)
-        value = _color_value(key, attrs.get(key))
-        if value is not None:
-            data[key] = value
-            break
-    return data
-
-
-def _brightness_value(value: Any) -> int | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    if isinstance(value, float) and not value.is_integer():
-        return None
-    number = int(value)
-    if number < 1 or number > 255:
-        return None
-    return number
-
-
-def _color_value(key: str, value: Any) -> Any:
-    if key == "color_name":
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-        return None
-    if key == "color_temp_kelvin":
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            return None
-        if isinstance(value, float) and not value.is_integer():
-            return None
-        number = int(value)
-        if number < 1000 or number > 10000:
-            return None
-        return number
-    size = {"rgb_color": 3, "rgbw_color": 4, "rgbww_color": 5, "hs_color": 2, "xy_color": 2}.get(key)
-    if size is None or not isinstance(value, (list, tuple)) or len(value) != size:
-        return None
-    numbers = []
-    for part in value:
-        if isinstance(part, bool) or not isinstance(part, (int, float)):
-            return None
-        numbers.append(part)
-    if key in ("rgb_color", "rgbw_color", "rgbww_color"):
-        if any((isinstance(part, float) and not part.is_integer()) or not (0 <= int(part) <= 255) for part in numbers):
-            return None
-        return [int(part) for part in numbers]
-    if key == "hs_color":
-        hue, sat = numbers
-        if not 0 <= float(hue) <= 360 or not 0 <= float(sat) <= 100:
-            return None
-        return [float(hue), float(sat)]
-    x_value, y_value = numbers
-    if not 0 <= float(x_value) <= 1 or not 0 <= float(y_value) <= 1:
-        return None
-    return [float(x_value), float(y_value)]
-
-
-def _with_lamp_light(zone_fields: dict, lamp_fields: dict) -> dict:
-    """Zone color and brightness win. The lamp fills whichever of the two the zone left out."""
-    data = dict(zone_fields)
-    zone_color = any(key in data for key in _COLOR_KEYS)
-    if "brightness" not in data and "brightness" in lamp_fields:
-        data["brightness"] = lamp_fields["brightness"]
-    if not zone_color:
-        for key in _COLOR_KEYS:
-            if key in lamp_fields:
-                data[key] = lamp_fields[key]
-                break
-    return data
-
-
-def _group_lamps(planned: list[tuple[str, dict]]) -> list[tuple[dict, list[str]]]:
-    """Lamps that share one color and brightness go in one call. Others stay apart."""
-    groups: list[tuple[dict, list[str]]] = []
-    index: dict[tuple, int] = {}
-    for entity, fields in planned:
-        key = _payload_key(fields)
-        slot = index.get(key)
-        if slot is None:
-            index[key] = len(groups)
-            groups.append((fields, [entity]))
-        else:
-            groups[slot][1].append(entity)
-    return groups
-
-
-def _payload_key(fields: dict) -> tuple:
-    items = []
-    for key in sorted(fields):
-        value = fields[key]
-        if isinstance(value, list):
-            value = tuple(value)
-        items.append((key, value))
-    return tuple(items)
-
-
-def _service_color(spec: dict) -> dict[str, Any]:
-    """Held color and brightness for turn_on. RGB wins. Kelvin is used when RGB is empty."""
-    data: dict[str, Any] = {}
-    if spec.get("hold_color") is True:
-        # A chosen RGB is the color. Kelvin is only used when red, green, and blue are all empty.
-        chosen = _color_data(spec.get("color"))
-        if chosen:
-            data.update(chosen)
-        else:
-            kelvin = spec.get("color_temp")
-            if isinstance(kelvin, int) and not isinstance(kelvin, bool):
-                data["color_temp_kelvin"] = kelvin
-    if spec.get("hold_brightness") is True:
-        bright = spec.get("brightness")
-        if isinstance(bright, int) and not isinstance(bright, bool):
-            data["brightness"] = bright
-    return data
-
-
-def _sends_color(spec: dict | None) -> bool:
-    """True when this zone would send an RGB, a color name, or kelvin."""
-    if not spec:
-        return False
-    fields = _service_color(spec)
-    return any(key in fields for key in ("rgb_color", "color_name", "color_temp_kelvin"))
-
-
-def _manual_control(fields: dict) -> bool | str | None:
-    """Adaptive Lighting ``manual_control`` value for the fields we actually send.
-
-    One call has to carry every mark: a later call replaces the earlier one.
-    True marks both color and brightness. An empty held color adds no field and
-    does not ask Adaptive Lighting to do anything.
-    """
-    color = any(key in fields for key in ("color_temp_kelvin", "rgb_color", "color_name"))
-    bright = "brightness" in fields
-    if color and bright:
-        return True
-    if color:
-        return "color"
-    if bright:
-        return "brightness"
-    return None
-
-
-def _color_data(color: Any) -> dict[str, Any]:
-    """Service fields for a chosen color. Empty sends nothing, so Adaptive Lighting keeps the lamp."""
-    if isinstance(color, str) and color.strip():
-        return {"color_name": color.strip()}
-    if (
-        isinstance(color, list)
-        and len(color) == 3
-        and all(isinstance(part, int) and not isinstance(part, bool) and 0 <= part <= 255 for part in color)
-    ):
-        return {"rgb_color": list(color)}
-    return {}
-
-
-def _reading(hass, entity: str) -> float | None:
-    if not entity:
-        return None
-    state = hass.states.get(entity)
-    raw = getattr(state, "state", None) if state is not None else None
-    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
-        return None
-    if isinstance(raw, str) and raw.strip().lower() in ("", "unknown", "unavailable", "none", "on", "off"):
-        return None
-    try:
-        return float(raw)
-    except (TypeError, ValueError):
-        return None
-
-
-def controller_outdoor(hass) -> tuple[str, float]:
-    """Radiation sensor and factor shared by every zone. Tests may set hass.outdoor."""
-    direct = getattr(hass, "outdoor", None)
-    if isinstance(direct, dict):
-        block = outdoor_block(direct)
-        return block["radiation"], float(block["factor"])
-    getter = getattr(getattr(hass, "config_entries", None), "async_entries", None)
-    if not callable(getter):
-        return "", 0.6
-    radiation, factor = "", 0.6
-    try:
-        found = getter(DOMAIN)
-    except Exception:
-        return "", 0.6
-    for entry in found or []:
-        options = getattr(entry, "options", None) or {}
-        data = getattr(entry, "data", None) or {}
-        raw = options.get("config") if isinstance(options, dict) else None
-        if not isinstance(raw, dict) and isinstance(data, dict):
-            raw = data.get("config")
-        if not isinstance(raw, dict) or not isinstance(raw.get("outdoor"), dict):
-            continue
-        block = outdoor_block(raw["outdoor"])
-        radiation, factor = block["radiation"], float(block["factor"])
-    return radiation, factor
-
-
-def _adaptive_lighting_context(state) -> bool:
-    """Adaptive Lighting puts ``:al:`` in the id of every context it creates."""
-    ctx = getattr(state, "context", None)
-    for value in (getattr(ctx, "id", None), getattr(ctx, "parent_id", None)):
-        if isinstance(value, str) and ":al:" in value:
-            return True
-    return False
-
-
-def _held_part(state, held: dict) -> dict:
-    """The lamp's color and brightness, only for the parts the zone holds."""
-    attrs = getattr(state, "attributes", None) or {}
-    data: dict[str, Any] = {}
-    if any(key in held for key in _COLOR_KEYS):
-        kelvin = _color_value("color_temp_kelvin", attrs.get("color_temp_kelvin"))
-        rgb = _color_value("rgb_color", attrs.get("rgb_color"))
-        if attrs.get("color_mode") in ("color_temp", "white") and kelvin is not None:
-            data["color_temp_kelvin"] = kelvin
-        elif rgb is not None:
-            data["rgb_color"] = rgb
-        elif kelvin is not None:
-            data["color_temp_kelvin"] = kelvin
-    if "brightness" in held:
-        bright = _brightness_value(attrs.get("brightness"))
-        if bright is not None:
-            data["brightness"] = bright
-    return data
-
-
-def _light_close(state, fields: dict) -> bool:
-    """True when the lamp shows about the color and brightness in ``fields``.
-
-    Lamps report a little off what they were sent: green 0,255,0 comes back as 4,255,0.
-    """
-    if state is None or getattr(state, "state", None) != "on":
-        return False
-    attrs = getattr(state, "attributes", None) or {}
-    if "brightness" in fields:
-        bright = _brightness_value(attrs.get("brightness"))
-        if bright is None or abs(bright - int(fields["brightness"])) > 3:
-            return False
-    if "color_temp_kelvin" in fields:
-        want = int(fields["color_temp_kelvin"])
-        kelvin = _color_value("color_temp_kelvin", attrs.get("color_temp_kelvin"))
-        if kelvin is None or attrs.get("color_mode") not in (None, "color_temp", "white"):
-            return False
-        if abs(kelvin - want) > max(60, want * 0.03):
-            return False
-    if "rgb_color" in fields:
-        rgb = _color_value("rgb_color", attrs.get("rgb_color"))
-        if rgb is None or attrs.get("color_mode") in ("color_temp", "white"):
-            return False
-        if max(abs(a - int(b)) for a, b in zip(rgb, fields["rgb_color"])) > 16:
-            return False
-    if any(key in fields for key in _COLOR_KEYS if key not in ("rgb_color", "color_temp_kelvin")):
-        return False
-    return True
