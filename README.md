@@ -68,7 +68,7 @@ An unchecked box sends nothing.
 
 This group matters only when Hold color or Hold brightness is on. Both switches are on by default.
 
-Keep my color while the lamp is on: when you change the color or brightness of a lit lamp by hand, the zone keeps your choice and stops painting its own over it. Change it again and the new choice is kept. Off: the zone paints its own color back at once.
+Keep my color while the lamp is on: when you change the color or brightness of a lit lamp by hand, the zone keeps your choice and stops painting its own over it. Change it again and the new choice is kept. A dimmer, a cube, or a script that sets a color or brightness counts as your hand, also when it turns the lamp on. A blink or a dim down to off is not remembered: after off, the last light that stayed for five seconds is. Off: the zone paints its own color back at once.
 
 Remember my color after the lamp goes off: on, your color comes back the next time this zone turns the lamp on. It is forgotten when the next active hours start, when the zone switch is turned off and on, or when Home Assistant restarts. Off: the zone color comes back the next time the lamp turns on.
 
