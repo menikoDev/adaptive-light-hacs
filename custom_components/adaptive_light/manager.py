@@ -72,6 +72,8 @@ class AdaptiveLightManager(SharingMixin, ManualColorMixin, DecisionLogMixin):
         # Color and brightness a person chose by hand, per zone and lamp, and when this
         # manager last sent a lamp its held light.
         self._manual_light: dict[tuple[str, str], dict] = {}
+        self._manual_last: dict[tuple[str, str], tuple[float, dict | None]] = {}
+        self._asked: dict[str, None] = {}
         self._sent_at: dict[str, float] = {}
         # Night light: per zone, the step reached and when. Lamps a wall switch powered at
         # night. Dimming before off: when it started, the step reached, each lamp's level.
@@ -1030,12 +1032,20 @@ class AdaptiveLightManager(SharingMixin, ManualColorMixin, DecisionLogMixin):
         return entities
 
     async def async_start(self) -> None:
+        from homeassistant.core import callback
         from homeassistant.helpers.event import async_track_state_change_event
 
         self._remember_lamps()
         entities = sorted(self._watched())
         if entities:
             self._unsubs.append(async_track_state_change_event(self.hass, entities, self._on_event))
+        bus = getattr(self.hass, "bus", None)
+        if bus is not None:
+            @callback
+            def _light_call(event) -> None:
+                self._note_light_call(event)
+
+            self._unsubs.append(bus.async_listen("call_service", _light_call))
         for zone in self.cfg.zone_order:
             await self.apply(zone)
             self._arm(zone)
