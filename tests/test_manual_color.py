@@ -190,3 +190,89 @@ def test_both_options_default_to_on_and_can_be_turned_off():
     assert zone["respect_manual"] is True and zone["remember_manual"] is True
     off = Config.from_dict({"version": 5, "zones": [{**base, "respect_manual": False, "remember_manual": False}]}).zones["z"]
     assert off["respect_manual"] is False and off["remember_manual"] is False
+
+
+def _ask(mgr, cid, **service_data):
+    ctx = types.SimpleNamespace(id=cid, parent_id=None, user_id=None)
+    mgr._note_light_call(types.SimpleNamespace(
+        data={"domain": "light", "service": "turn_on", "service_data": {"entity_id": "light.desk", **service_data}},
+        context=ctx,
+    ))
+    return ctx
+
+
+def _level(level):
+    return {**GREEN, "brightness": level}
+
+
+def test_a_dimmer_right_after_our_own_command_is_a_hand_change():
+    """A cube turned step by step: the zone used to answer each step with its own level."""
+    home = Home()
+    mgr = _desk(home)
+    _lit(home, mgr)
+    mark = len(home.services.calls)
+    for step, level in enumerate((160, 120, 80, 40)):
+        home.t = 1 + step
+        _report(home, mgr, "on", _level(level), _ask(mgr, f"cube{step}", brightness_step_pct=-15))
+        assert run(mgr.apply("desk")) == "on"
+    assert _turn_ons(home, mark) == []
+    assert mgr._manual_light[("desk", "light.desk")]["brightness"] == 40
+
+
+def test_a_call_without_light_and_adaptive_lighting_still_are_no_choice():
+    home = Home()
+    mgr = _desk(home)
+    _lit(home, mgr)
+    home.t = 1
+    _report(home, mgr, "on", _level(40), _ask(mgr, "bare", transition=1))
+    assert mgr._manual_light == {}
+    home.t = 5
+    _report(home, mgr, "on", _level(40), _ask(mgr, "01K:al:1a2b", brightness=40))
+    assert mgr._manual_light == {}
+
+
+def test_turning_a_lamp_on_with_a_level_keeps_that_level():
+    home = Home()
+    mgr = _desk(home)
+    _lit(home, mgr)
+    home.t = 20
+    _report(home, mgr, "off")
+    home.t = 25
+    mark = len(home.services.calls)
+    ctx = _ask(mgr, "cube", brightness_pct=30)
+    _report(home, mgr, "on", {"color_mode": "hs", "rgb_color": (4, 255, 0)}, ctx)
+    _report(home, mgr, "on", _level(76), ctx)
+    assert _turn_ons(home, mark) == []
+    assert mgr._manual_light[("desk", "light.desk")]["brightness"] == 76
+
+
+def test_a_blink_or_a_dim_down_to_off_is_not_remembered():
+    home = Home()
+    mgr = _desk(home)
+    _lit(home, mgr)
+    home.t = 20
+    _report(home, mgr, "on", _level(120), _ask(mgr, "a", brightness=120))
+    for step, level in enumerate((60, 20, 5)):
+        home.t = 40 + step
+        _report(home, mgr, "on", _level(level), _ask(mgr, f"b{step}", brightness=level))
+    home.t = 43
+    _report(home, mgr, "off")
+    assert mgr._manual_light[("desk", "light.desk")]["brightness"] == 120
+    # A blink of a dark lamp in a zone without a choice leaves nothing behind.
+    mgr._forget_manual("desk", "test")
+    home.t = 60
+    _report(home, mgr, "on", _level(30), _ask(mgr, "c", brightness=30))
+    home.t = 61
+    _report(home, mgr, "off")
+    assert mgr._manual_light == {}
+
+
+def test_a_choice_that_stayed_is_remembered_after_off():
+    home = Home()
+    mgr = _desk(home)
+    _lit(home, mgr)
+    home.t = 20
+    _report(home, mgr, "on", _level(90), _ask(mgr, "a", brightness=90))
+    home.t = 30
+    _report(home, mgr, "off")
+    assert mgr._manual_light[("desk", "light.desk")]["brightness"] == 90
