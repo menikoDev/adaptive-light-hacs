@@ -45,6 +45,7 @@
         "data": {
           "name": "Zone name",
           "lamps": "Lamps",
+          "lamp_choice": "Choose lamps",
           "presence": "Presence sensors",
           "lux": "Lux sensor",
           "threshold": "Threshold, lx",
@@ -303,6 +304,7 @@
         "data_description": {
           "name": "Shown in the zone's entity names and in the log.",
           "lamps": "The lamps this zone turns on and off. A lamp may be in several zones: the zone with the higher priority takes it.",
+          "lamp_choice": "On: each lamp gets its own switch. Switch one off to leave it out: it goes off, and no zone turns it on. The last lamp cannot be left out. Needs two lamps or more. Turn it on in one zone only.",
           "presence": "The zone is occupied while any of these sensors is on.",
           "lux": "Optional. Without it the zone uses outdoor radiation, if that is set up, or presence alone.",
           "threshold": "Lamps turn on when the weighted lux average over the window is below this, and off when it rises above. 0 follows presence only. Example: 50.",
@@ -367,6 +369,7 @@
         "data": {
           "name": "Zone name",
           "lamps": "Lamps",
+          "lamp_choice": "Choose lamps",
           "presence": "Presence sensors",
           "lux": "Lux sensor",
           "threshold": "Threshold, lx",
@@ -625,6 +628,7 @@
         "data_description": {
           "name": "Shown in the zone's entity names and in the log.",
           "lamps": "The lamps this zone turns on and off. A lamp may be in several zones: the zone with the higher priority takes it.",
+          "lamp_choice": "On: each lamp gets its own switch. Switch one off to leave it out: it goes off, and no zone turns it on. The last lamp cannot be left out. Needs two lamps or more. Turn it on in one zone only.",
           "presence": "The zone is occupied while any of these sensors is on.",
           "lux": "Optional. Without it the zone uses outdoor radiation, if that is set up, or presence alone.",
           "threshold": "Lamps turn on when the weighted lux average over the window is below this, and off when it rises above. 0 follows presence only. Example: 50.",
@@ -690,6 +694,11 @@
     "missing_entities": {
       "title": "{title} uses an entity that no longer exists",
       "description": "These entities are saved in the settings of {title}, but Home Assistant no longer has them:\n\n{items}\n\nThe zone ignores them, so it may not see presence or light. If you renamed an entity, open Settings > Devices & services > Adaptive Light > {title} > Configure and pick it again. This message goes away by itself once every entity exists."
+    }
+  },
+  "exceptions": {
+    "last_lamp": {
+      "message": "At least one lamp must stay in use. Switch another lamp on first."
     }
   }
 }

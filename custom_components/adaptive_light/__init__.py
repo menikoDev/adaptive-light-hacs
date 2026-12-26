@@ -12,6 +12,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.start import async_at_started
 
+from .bus import shared_bus
 from .const import CONF_CONFIG, DOMAIN, PLATFORMS
 from .entities import describe, missing, rename
 from .manager import AdaptiveLightManager
@@ -71,6 +72,9 @@ def _registry_changed(hass: HomeAssistant, entry: ConfigEntry, event: Event) -> 
     if data.get("action") == "update" and old and new and old != new:
         raw, changed = rename(entry_config(entry), old, new)
         if changed:
+            mgr = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+            if mgr is not None:
+                mgr.rename_choice(old, new)
             _LOGGER.warning("%s: %s was renamed to %s; the zone settings now use the new id", entry.title, old, new)
             if entry.options.get(CONF_CONFIG):
                 hass.config_entries.async_update_entry(entry, options={**entry.options, CONF_CONFIG: raw})
@@ -136,6 +140,11 @@ async def _updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    # Lamps left out here belong to the other zones again.
+    chosen = Config.from_dict(entry_config(entry))
+    for spec in chosen.zones.values():
+        if spec.get("lamp_choice") is True:
+            shared_bus(hass).get("left_out", set()).difference_update(spec["lamps"])
     ir.async_delete_issue(hass, DOMAIN, _issue_id(entry))
 
 
