@@ -47,6 +47,10 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
         self.enabled: dict[str, bool] = {zone: True for zone in self.cfg.zone_order}
         self.manual_off: set[str] = set()
         self.left_out: set[str] = set()
+        # Lamps somebody switched on, not a zone. A bright room does not turn them off.
+        self.by_hand: set[str] = set()
+        # Zones whose off timeout runs only because such a lamp was lit with nobody there.
+        self._hand_wait: set[str] = set()
         self._night_hold: set[str] = set()
         self._last_motion: dict[str, float] = {}
         self._seen: dict[str, bool] = {}
@@ -135,6 +139,7 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
         self.enabled.update(saved.enabled)
         self.manual_off = set(saved.manual_off)
         self.load_choice(saved.left_out)
+        self.by_hand = {lamp for lamp in saved.by_hand if self._lamp_state(lamp) != "off"}
         self._night_hold = set(saved.night_hold)
         if saved.manual_off_epoch < MANUAL_OFF_EPOCH:
             self.manual_off.clear()
@@ -186,7 +191,7 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
     def _snapshot(self) -> dict:
         return PersistedState(
             dict(self.enabled), set(self.manual_off), set(self._night_hold), manual_clear=dict(self._manual_clear),
-            left_out=set(self.left_out),
+            left_out=set(self.left_out), by_hand=set(self.by_hand),
         ).to_dict()
 
     async def apply(self, zone: str) -> str:
@@ -263,6 +268,7 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
         occupied = self.occupied(zone)
         if occupied:
             self._released.discard(zone)
+            self._hand_wait.discard(zone)
         # A finished off-timeout must not start again on a lux tick. That wait used to
         # look like presence and let a dark refrigerator steal a shared lamp.
         if not occupied and zone in self._released:
@@ -279,6 +285,7 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
                 command, since = "wait", None
         if timed_out:
             self._released.add(zone)
+            self._hand_wait.discard(zone)
         if since is None:
             self._off_since.pop(zone, None)
         else:
@@ -547,6 +554,9 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
             if want == "off" and reason == "average-above" and entity in self._wall:
                 # Its own light is what makes the room bright: only the timeout turns it off.
                 continue
+            if want == "off" and reason == "average-above" and entity in self.by_hand:
+                # Somebody wanted this light although the room is bright.
+                continue
             current = self._lamp_state(entity)
             held = self._held_for(zone, entity, color_fields) if want == "on" else {}
             # An already-correct lamp with no color or brightness stays untouched.
@@ -654,8 +664,16 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
         """A lamp went off: the wall switch mark goes, and a zone with every lamp off ends its night step and dimming."""
         for mgr in self._peers():
             mgr._wall.discard(entity)
+            if entity in mgr.by_hand:
+                mgr.by_hand.discard(entity)
+                mgr.save()
             for zone, spec in mgr.cfg.zones.items():
                 if entity in spec["lamps"] and all(mgr._lamp_state(lamp) != "on" for lamp in spec["lamps"]):
+                    if zone in mgr._hand_wait:
+                        # Nobody was there and the lamp is dark again: nothing left to wait for.
+                        mgr._hand_wait.discard(zone)
+                        mgr._off_since.pop(zone, None)
+                        mgr._released.add(zone)
                     mgr._end_night(zone)
                     mgr._soft.pop(zone, None)
 
@@ -679,7 +697,33 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
                 return False
         return True
 
-    def _start_off_timer(self, entity: str) -> None:
+    def _lit_by_hand(self, entity: str, new, caused: bool | None) -> bool:
+        """The lamp came on, and neither a zone nor Adaptive Lighting asked for that.
+
+        Every entry with this lamp gets the same event, and the first one uses up the expected
+        state. Its answer is kept on the shared bus for the others.
+        """
+        seen = self._bus().setdefault("lit", {})
+        known = seen.get(entity)
+        if known is not None and known[0] is new:
+            return known[1]
+        answer = (
+            not caused and self._lamp_seen.get(entity) == "off"
+            and not any(mgr._expect.get(entity) == "on" for mgr in self._peers())
+            and not _adaptive_lighting_context(new)
+        )
+        seen[entity] = (new, answer)
+        return answer
+
+    def _note_by_hand(self, entity: str) -> None:
+        """Somebody switched the lamp on. It stays on in a bright room until it goes off."""
+        for mgr in self._peers():
+            if entity in mgr._lamps and entity not in mgr.by_hand:
+                mgr.by_hand.add(entity)
+                mgr.save()
+        self._start_off_timer(entity, "by-hand")
+
+    def _start_off_timer(self, entity: str, reason: str = "power-on") -> None:
         """A wall switch lit the lamp, but no presence sensor has seen anybody yet.
 
         The off timeout normally starts when the sensors go off. Here they may never change,
@@ -692,9 +736,15 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
                 continue
             if zone in self._off_since or zone in self._soft:
                 continue
+            if reason == "by-hand":
+                # An idle zone would turn the lamp off at its next sensor event. It gets the whole
+                # timeout instead. A lamp that another zone holds right now is not claimed.
+                if zone not in self._released or not self._owns(zone, entity):
+                    continue
+                self._hand_wait.add(zone)
             self._off_since[zone] = self.now()
             self._released.discard(zone)
-            self._emit(zone, entity, "-", "timeout", "power-on")
+            self._emit(zone, entity, "-", "timeout", reason)
             self._arm(zone)
 
     def _extend_wall(self, entity: str) -> None:
@@ -1009,6 +1059,7 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
                 for mgr in self._peers():
                     mgr._wall.discard(entity)
             caused = self._caused_by_us(new)
+            by_hand = state == "on" and self._lit_by_hand(entity, new, caused)
             self.note_lamp_change(entity, state, caused_by_us=caused)
             if state == "off" and caused:
                 await self._mark_adaptive_lighting([entity], False)
@@ -1023,6 +1074,8 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
                 if not await self._note_wall_switch(entity, old, new, powered):
                     self._note_manual_light(entity, old, new)
                     await self._rehold(entity)
+                if by_hand:
+                    self._note_by_hand(entity)
                 if powered:
                     self._start_off_timer(entity)
                 elif entity in self._wall:
