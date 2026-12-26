@@ -32,6 +32,12 @@ One config entry is one zone, with its own lamps and sensors. Another place is a
 
 One or more `binary_sensor` entities. The zone is occupied when any of them is on. When every sensor has been off for longer than the timeout, the lamps turn off.
 
+**Door sensor** is optional and meant for a room with one door, for example a bathroom. When a presence sensor sees somebody after the door has closed, the zone stays occupied until the door opens, also when they sit still and the sensor loses them. A sensor that is only slow to go off after somebody left does not count: it has to turn on after the closing, or still be on 70 seconds later. The zone lets go after an hour without any sign, for example when a cat is locked in. A door sensor without data is ignored, and the zone follows the presence sensors alone.
+
+### Why a lamp changed
+
+`sensor.<zone>_last_change` tells why a lamp of the zone went on or off last: somebody came, it got dark, nobody there, bright enough, by hand or another automation, and so on. Kept off means that somebody switched the lamp off by hand, so the zone did not turn it on. The attributes `turned`, `lamps` and `at` tell what happened and when. For a lamp shared by several zones, only the zone that switched it reports the change.
+
 ### Renamed or missing entities
 
 When you rename a lamp or sensor in Home Assistant, the zone follows the new id by itself and saves it in its settings. If a saved lamp or sensor no longer exists at all, a warning appears in Settings > System > Repairs. It names the zone and the lost entity. Pick the entity again in the zone settings; the warning goes away by itself once every entity exists.
