@@ -375,6 +375,7 @@ class _Fields:
             )),
             current.get("wall_timeout") or WALL_TIMEOUT,
         )
+        choice, choice_sel = self._field("lamp_choice", sel.BooleanSelector(), current.get("lamp_choice") is True)
         use_hours, use_hours_sel = self._field(
             "active_hours", sel.BooleanSelector(), current.get("active_hours") is True,
         )
@@ -406,7 +407,7 @@ class _Fields:
             day_delay: day_delay_sel, night_entry: night_entry_sel, night_delay: night_delay_sel,
         })
         return vol.Schema({
-            name: name_sel, lamps: lamp_sel, presence: presence_sel, lux: lux_sel, threshold: threshold_sel, window: window_sel,
+            name: name_sel, lamps: lamp_sel, choice: choice_sel, presence: presence_sel, lux: lux_sel, threshold: threshold_sel, window: window_sel,
             priority: priority_sel, timeout: timeout_sel, entry_key: entry_section,
             color_key: color_section, bright_key: bright_section, manual_key: manual_section,
             hours_key: hours_section, **groups, night_light_key: night_light_section, steps_key: steps_section,
@@ -534,6 +535,7 @@ class _Fields:
             "night_light_brightness": night_light_brightness, "night_light_color_temp": night_light_color_temp,
             "steps": user_input.get("steps") is True,
             "step_count": step_count, "step_percent": step_percent, "step_interval": step_interval,
+            "lamp_choice": user_input.get("lamp_choice") is True,
             "wall_switch": user_input.get("wall_switch") is True, "wall_timeout": wall_timeout,
         }, {}
 

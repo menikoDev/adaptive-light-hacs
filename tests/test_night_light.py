@@ -609,3 +609,33 @@ def test_defaults_and_limits():
 def test_night_steps_stop_at_full_brightness_and_6500_k():
     spec = {"night_light_brightness": 90, "night_light_color_temp": 6000, "step_percent": 20}
     assert night_fields(spec, 3) == {"brightness": 255, "color_temp_kelvin": 6500}
+
+
+def test_a_dim_lamp_steps_down_evenly_and_not_to_almost_dark():
+    spec = {"step_percent": 15, "step_count": 3}
+    assert [dim_level(35, spec, index) for index in (1, 2, 3)] == [26, 18, 9]
+    # A bright lamp keeps the chosen percent.
+    assert [dim_level(200, spec, index) for index in (1, 2, 3)] == [162, 124, 85]
+
+
+def test_after_dimming_to_off_the_lamp_comes_back_with_the_light_from_before_dimming():
+    clock = Clock(17, 0)
+    mgr = _kitchen(clock, steps=True, step_count=3, step_percent=15, step_interval=30)
+    _enter(clock, mgr)
+    # The night light would send its own level, so the lamp's level is what counts by day.
+    _report(clock.home, mgr, "light.k", "on", {"brightness": 35})
+    _leave(clock, mgr)
+    for second in (160, 190, 220):
+        clock.home.t = second
+        mark = len(clock.home.services.calls)
+        assert run(mgr.apply("kitchen")) == "dim"
+        level = _turn_ons(clock.home, mark)[0]["brightness"]
+        _report(clock.home, mgr, "light.k", "on", {"brightness": level})
+    clock.home.t = 250
+    assert run(mgr.apply("kitchen")) == "off"
+    _report(clock.home, mgr, "light.k", "off", {"brightness": None})
+    clock.home.t = 400
+    clock.home.states.set("binary_sensor.p", "on")
+    mark = len(clock.home.services.calls)
+    assert run(mgr.apply("kitchen")) == "on"
+    assert _turn_ons(clock.home, mark)[0]["brightness"] == 35

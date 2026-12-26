@@ -56,8 +56,14 @@ def next_stage(spec: dict, stage: int, stage_at: float, now: float, occupied: bo
 
 
 def dim_level(start: int, spec: dict, index: int) -> int:
-    """Brightness for dimming step ``index`` (1 = first), from the level the lamp had. Never below 1."""
-    drop = index * float(spec.get("step_percent") or 0) * 255 / 100
+    """Brightness for dimming step ``index`` (1 = first), from the level the lamp had. Never below 1.
+
+    A step is ``step_percent`` of full brightness, but never more than an even share of the
+    level the lamp had: a lamp at 20 % used to go almost dark on the first step.
+    """
+    percent = index * float(spec.get("step_percent") or 0) * 255 / 100
+    share = int(start) * index / (int(spec.get("step_count") or 0) + 1)
+    drop = min(percent, share)
     return max(1, round(int(start) - drop))
 
 

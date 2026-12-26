@@ -11,6 +11,7 @@ from typing import Any, Callable
 from .bus import own_context
 from .control import decide, in_night_window, in_windows as _in_windows, next_average_change, weighted_average
 from .decision_log import DecisionLogMixin
+from .lamp_choice import LampChoiceMixin
 from .light import (  # noqa: F401  (_service_color is imported from here by tests)
     _adaptive_lighting_context, _group_lamps, _light_close, _manual_control, _reported_light, _service_color,
     _with_lamp_light,
@@ -36,7 +37,7 @@ SIGNAL_S = 3.0
 HOURS_CHECK_MIN = 60
 
 
-class AdaptiveLightManager(SharingMixin, ManualColorMixin, DecisionLogMixin):
+class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, DecisionLogMixin):
     def __init__(self, hass, raw: dict, store=None, now: Callable[[], float] | None = None, local_now: Callable | None = None) -> None:
         self.hass = hass
         self.cfg = Config.from_dict(raw)
@@ -45,6 +46,7 @@ class AdaptiveLightManager(SharingMixin, ManualColorMixin, DecisionLogMixin):
         self._local_now = local_now
         self.enabled: dict[str, bool] = {zone: True for zone in self.cfg.zone_order}
         self.manual_off: set[str] = set()
+        self.left_out: set[str] = set()
         self._night_hold: set[str] = set()
         self._last_motion: dict[str, float] = {}
         self._seen: dict[str, bool] = {}
@@ -132,6 +134,7 @@ class AdaptiveLightManager(SharingMixin, ManualColorMixin, DecisionLogMixin):
         )
         self.enabled.update(saved.enabled)
         self.manual_off = set(saved.manual_off)
+        self.load_choice(saved.left_out)
         self._night_hold = set(saved.night_hold)
         if saved.manual_off_epoch < MANUAL_OFF_EPOCH:
             self.manual_off.clear()
@@ -183,6 +186,7 @@ class AdaptiveLightManager(SharingMixin, ManualColorMixin, DecisionLogMixin):
     def _snapshot(self) -> dict:
         return PersistedState(
             dict(self.enabled), set(self.manual_off), set(self._night_hold), manual_clear=dict(self._manual_clear),
+            left_out=set(self.left_out),
         ).to_dict()
 
     async def apply(self, zone: str) -> str:
@@ -535,6 +539,8 @@ class AdaptiveLightManager(SharingMixin, ManualColorMixin, DecisionLogMixin):
         for entity in lamps:
             if owned and not self._owns(zone, entity):
                 continue
+            if want == "on" and not self.in_use(entity):
+                continue
             if want == "on" and entity in self._wall:
                 # A wall switch powered it: it stays bright until it goes off.
                 continue
@@ -614,7 +620,7 @@ class AdaptiveLightManager(SharingMixin, ManualColorMixin, DecisionLogMixin):
         if zone in self._night or not self._night_light_now(spec):
             return
         if not any(
-            self._lamp_state(entity) != "on" and not self._manual_blocked(entity)
+            self._lamp_state(entity) != "on" and self.in_use(entity) and not self._manual_blocked(entity)
             and (not owned or self._owns(zone, entity))
             for entity in lamps
         ):
@@ -834,7 +840,9 @@ class AdaptiveLightManager(SharingMixin, ManualColorMixin, DecisionLogMixin):
         if not reported:
             return
         saved = dict(self._lamp_light.get(entity, {}))
-        if "brightness" in reported:
+        # A dimming step is on the way to off. It is not the light to come back with.
+        dimming = any(soft["index"] and entity in soft["base"] for mgr in self._peers() for soft in mgr._soft.values())
+        if "brightness" in reported and not dimming:
             saved["brightness"] = reported["brightness"]
         color = {key: value for key, value in reported.items() if key != "brightness"}
         if color:
@@ -1004,6 +1012,11 @@ class AdaptiveLightManager(SharingMixin, ManualColorMixin, DecisionLogMixin):
             self.note_lamp_change(entity, state, caused_by_us=caused)
             if state == "off" and caused:
                 await self._mark_adaptive_lighting([entity], False)
+            elif state == "on" and not caused and entity in self.left_out and (
+                getattr(event.data.get("old_state"), "state", None) in (None, "unavailable", "unknown")
+            ):
+                # The wall switch gave the power back and the lamp lit by itself.
+                await self._drop_left_out([entity])
             elif state == "on" and not caused:
                 old = event.data.get("old_state")
                 powered = self._powered_on(entity, old, new)
@@ -1046,6 +1059,7 @@ class AdaptiveLightManager(SharingMixin, ManualColorMixin, DecisionLogMixin):
                 self._note_light_call(event)
 
             self._unsubs.append(bus.async_listen("call_service", _light_call))
+        await self._drop_left_out(sorted(self.left_out))
         for zone in self.cfg.zone_order:
             await self.apply(zone)
             self._arm(zone)

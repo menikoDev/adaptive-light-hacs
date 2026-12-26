@@ -20,6 +20,7 @@ class PersistedState:
     night_hold: set[str] = field(default_factory=set)
     manual_off_epoch: int = 0
     manual_clear: dict[str, int] = field(default_factory=dict)
+    left_out: set[str] = field(default_factory=set)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -28,6 +29,7 @@ class PersistedState:
             "manual_off": sorted(self.manual_off),
             "night_hold": sorted(self.night_hold),
             "manual_off_epoch": MANUAL_OFF_EPOCH,
+            "left_out": sorted(self.left_out),
             "manual_clear": {key: value for key, value in sorted(self.manual_clear.items())},
         }
 
@@ -50,6 +52,9 @@ class PersistedState:
         held = data.get("night_hold")
         if isinstance(held, list):
             state.night_hold = {item for item in held if isinstance(item, str) and (zones is None or item in zones)}
+        left_out = data.get("left_out")
+        if isinstance(left_out, list):
+            state.left_out = {item for item in left_out if isinstance(item, str)}
         epoch = data.get("manual_off_epoch")
         if isinstance(epoch, int) and not isinstance(epoch, bool) and epoch >= 0:
             state.manual_off_epoch = epoch

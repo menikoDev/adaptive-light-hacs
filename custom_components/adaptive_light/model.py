@@ -390,6 +390,7 @@ def _zone(raw: Any, used: set[str]) -> dict | None:
         "step_count": bounded(raw.get("step_count"), STEP_COUNT, 1, STEP_COUNT_MAX),
         "step_percent": bounded(raw.get("step_percent"), STEP_PERCENT, 1, 100),
         "step_interval": bounded(raw.get("step_interval"), STEP_INTERVAL, 1, STEP_INTERVAL_MAX),
+        "lamp_choice": raw.get("lamp_choice") is True,
         "wall_switch": raw.get("wall_switch") is True,
         "wall_timeout": bounded(raw.get("wall_timeout"), WALL_TIMEOUT, 1, WALL_TIMEOUT_MAX),
     }

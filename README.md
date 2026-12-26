@@ -116,7 +116,13 @@ One switch and three numbers: Number of steps (3), Change per step (15 %), and I
 
 At night, while somebody stays in the zone, the night light grows one step brighter and 300 K cooler every interval, up to the number of steps. With the defaults: 30 → 45 → 60 → 75 % and 2200 → 2500 → 2800 → 3100 K. A step waits until somebody is in the zone. The level reached stays until the lamps go off.
 
-At any hour, when the off timeout ends, the lamps do not go dark at once. They dim one step every interval and turn off after the last one: with the defaults, 90 seconds of dimming. Any presence sensor turning on brings the light back at once: the night step at night, Adaptive Lighting by day. Dimming never goes below 1 %. Only the presence timeout dims. A lux average above the threshold, night auto-off, and the end of active hours still turn lamps off at once.
+At any hour, when the off timeout ends, the lamps do not go dark at once. They dim one step every interval and turn off after the last one: with the defaults, 90 seconds of dimming. Any presence sensor turning on brings the light back at once: the night step at night, Adaptive Lighting by day. A step is never more than an even share of the level the lamp had, so a dim lamp does not go almost dark on the first step. After off, the lamp comes back with the light from before dimming. Only the presence timeout dims. A lux average above the threshold, night auto-off, and the end of active hours still turn lamps off at once.
+
+### Choose lamps
+
+Turn it on in a zone with two lamps or more, and each lamp gets a switch, `switch.<lamp>_in_use`. Switch one off to leave the lamp out: it goes off, and no zone turns it on, also not another zone with the same lamp. The last lamp cannot be left out. A lamp you bring back lights at once when the room is lit. The choice survives a restart.
+
+A lamp you left out can still be turned on by hand. If it lights by itself because its power came back, it goes off again. Turn the option on in one zone only. The switch has the attribute `lamp` with the lamp's entity ID, so your automations can respect the choice.
 
 ### Night auto-off
 
