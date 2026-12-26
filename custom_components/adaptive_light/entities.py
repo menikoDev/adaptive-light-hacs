@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any, Callable
 
 # Zone fields that hold entity ids, in the order the settings form shows them.
-ZONE_FIELDS = ("lamps", "presence", "lux")
+ZONE_FIELDS = ("lamps", "presence", "door", "lux")
 
 
 def rename(raw: Any, old: str, new: str) -> tuple[Any, bool]:
