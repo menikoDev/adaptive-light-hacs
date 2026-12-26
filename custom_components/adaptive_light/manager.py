@@ -11,6 +11,8 @@ from typing import Any, Callable
 from .bus import own_context
 from .control import decide, in_night_window, in_windows as _in_windows, next_average_change, weighted_average
 from .decision_log import DecisionLogMixin
+from .door import DoorMixin
+from .last_change import KEPT_OFF, LastChangeMixin
 from .lamp_choice import LampChoiceMixin
 from .light import (  # noqa: F401  (_service_color is imported from here by tests)
     _adaptive_lighting_context, _group_lamps, _light_close, _manual_control, _reported_light, _service_color,
@@ -37,7 +39,7 @@ SIGNAL_S = 3.0
 HOURS_CHECK_MIN = 60
 
 
-class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, DecisionLogMixin):
+class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, DecisionLogMixin, DoorMixin, LastChangeMixin):
     def __init__(self, hass, raw: dict, store=None, now: Callable[[], float] | None = None, local_now: Callable | None = None) -> None:
         self.hass = hass
         self.cfg = Config.from_dict(raw)
@@ -56,6 +58,8 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
         self._seen: dict[str, bool] = {}
         self._off_since: dict[str, float] = {}
         self._present_since: dict[str, float] = {}
+        self._init_door()
+        self._init_last_change()
         self._lux_samples: dict[str, list[tuple[float, float]]] = {}
         self._manual_clear: dict[str, int] = {}
         self._expect: dict[str, str] = {}
@@ -110,6 +114,10 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
         return state is not None and state.state == "on"
 
     def occupied(self, zone: str) -> bool:
+        """Somebody is there: a presence sensor is on, or they are behind a closed door."""
+        return self.sensed(zone) or self.behind_door(zone)
+
+    def sensed(self, zone: str) -> bool:
         return any(self.is_on(entity) for entity in self.cfg.zones[zone]["presence"])
 
     def estimate(self, zone: str) -> float | None:
@@ -222,6 +230,7 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
         if zone not in self.cfg.zones:
             return "skip"
         spec = self.cfg.zones[zone]
+        self._track_door(zone)
         if self.occupied(zone):
             self._present_since.setdefault(zone, self.now())
         else:
@@ -575,12 +584,16 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
                 if entity not in self._block_logged:
                     self._emit(zone, entity, current, "on", "manual-off-block", **facts)
                     self._block_logged.add(entity)
+                    if current == "off":
+                        self._note_change(zone, [entity], "off", KEPT_OFF)
                 continue
             self._block_logged.discard(entity)
             self._emit(zone, entity, current, want, reason, **facts)
             planned.append((entity, fields))
         if not planned:
             return
+        opposite = "off" if want == "on" else "on"
+        self._note_command(zone, [lamp for lamp, _fields in planned if self._lamp_state(lamp) == opposite], want, reason)
         for entity, _fields in planned:
             for mgr in self._peers():
                 if entity in mgr._lamps:
@@ -1016,7 +1029,7 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
 
     def _pending_delay(self, zone: str) -> float | None:
         spec = self.cfg.zones[zone]
-        delays: list[float] = []
+        delays: list[float] = self._door_delay(zone)
         hours = self._hours_delay(spec)
         if hours is not None:
             delays.append(hours)
@@ -1060,6 +1073,7 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
                     mgr._wall.discard(entity)
             caused = self._caused_by_us(new)
             by_hand = state == "on" and self._lit_by_hand(entity, new, caused)
+            self._note_outside(entity, event.data.get("old_state"), new, caused)
             self.note_lamp_change(entity, state, caused_by_us=caused)
             if state == "off" and caused:
                 await self._mark_adaptive_lighting([entity], False)
@@ -1082,7 +1096,7 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
                     self._extend_wall(entity)
         radiation, _factor = controller_outdoor(self.hass)
         for zone, spec in self.cfg.zones.items():
-            if entity in spec["presence"] or entity == spec.get("lux") or (radiation and entity == radiation):
+            if entity in spec["presence"] or entity in (spec.get("lux"), spec.get("door")) or (radiation and entity == radiation):
                 await self.apply(zone)
                 self._arm(zone)
 
@@ -1090,8 +1104,9 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
         entities = set(self._lamps)
         for spec in self.cfg.zones.values():
             entities.update(spec["presence"])
-            if spec.get("lux"):
-                entities.add(spec["lux"])
+            for field in ("lux", "door"):
+                if spec.get(field):
+                    entities.add(spec[field])
         radiation, _factor = controller_outdoor(self.hass)
         if radiation:
             entities.add(radiation)

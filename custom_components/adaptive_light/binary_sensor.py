@@ -12,7 +12,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
 
 class ZoneOccupied(AdaptiveEntity, BinarySensorEntity):
-    """On when any presence sensor of the zone is on."""
+    """On when a presence sensor of the zone is on, or somebody is behind its closed door."""
 
     _attr_device_class = BinarySensorDeviceClass.OCCUPANCY
 

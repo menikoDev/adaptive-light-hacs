@@ -222,6 +222,11 @@ class _Fields:
             sel.EntitySelector(sel.EntitySelectorConfig(domain="binary_sensor", multiple=True)),
             current.get("presence") or [],
         )
+        door, door_sel = self._optional(
+            "door",
+            sel.EntitySelector(sel.EntitySelectorConfig(domain="binary_sensor", device_class=["door", "opening"], multiple=False)),
+            current.get("door") or None,
+        )
         lux, lux_sel = self._optional(
             "lux",
             sel.EntitySelector(sel.EntitySelectorConfig(domain="sensor", multiple=False)),
@@ -407,7 +412,7 @@ class _Fields:
             day_delay: day_delay_sel, night_entry: night_entry_sel, night_delay: night_delay_sel,
         })
         return vol.Schema({
-            name: name_sel, lamps: lamp_sel, choice: choice_sel, presence: presence_sel, lux: lux_sel, threshold: threshold_sel, window: window_sel,
+            name: name_sel, lamps: lamp_sel, choice: choice_sel, presence: presence_sel, door: door_sel, lux: lux_sel, threshold: threshold_sel, window: window_sel,
             priority: priority_sel, timeout: timeout_sel, entry_key: entry_section,
             color_key: color_section, bright_key: bright_section, manual_key: manual_section,
             hours_key: hours_section, **groups, night_light_key: night_light_section, steps_key: steps_section,
@@ -434,6 +439,11 @@ class _Fields:
             errors["presence"] = "bad_presence"
         if timeout is None:
             errors["off_timeout"] = "bad_timeout"
+        door = user_input.get("door") or ""
+        if isinstance(door, list):
+            door = door[0] if door else ""
+        if not isinstance(door, str) or (door and not door.startswith("binary_sensor.")):
+            errors["door"] = "bad_presence"
         lux = user_input.get("lux") or ""
         if isinstance(lux, list):
             lux = lux[0] if lux else ""
@@ -521,7 +531,7 @@ class _Fields:
                 coefficient = zone["lux_coefficient"]
         return {
             "name": name, "lamps": lamps, "presence": presence, "off_timeout": timeout,
-            "lux": lux, "threshold": threshold, "window": window, "priority": priority,
+            "door": door, "lux": lux, "threshold": threshold, "window": window, "priority": priority,
             "color": color, "color_temp": color_temp, "brightness": brightness, "lux_coefficient": coefficient,
             "hold_color": user_input.get("hold_color") is True,
             "hold_brightness": user_input.get("hold_brightness") is True,

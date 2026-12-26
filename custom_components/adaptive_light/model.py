@@ -350,6 +350,9 @@ def _zone(raw: Any, used: set[str]) -> dict | None:
     lux = raw.get("lux") or ""
     if not isinstance(lux, str) or (lux and not lux.startswith("sensor.")):
         lux = ""
+    door = raw.get("door") or ""
+    if not isinstance(door, str) or (door and not door.startswith("binary_sensor.")):
+        door = ""
     threshold = _timeout(raw.get("threshold"))
     if threshold is None:
         threshold = 50
@@ -365,7 +368,7 @@ def _zone(raw: Any, used: set[str]) -> dict | None:
         generation = 0
     return {
         "key": key, "name": name.strip(), "lamps": lamps, "presence": presence, "off_timeout": timeout,
-        "lux": lux, "threshold": threshold, "window": window, "priority": priority,
+        "door": door, "lux": lux, "threshold": threshold, "window": window, "priority": priority,
         "color": color, "color_temp": color_temp, "brightness": brightness,
         "hold_color": hold_color, "hold_brightness": hold_brightness,
         "respect_manual": raw.get("respect_manual") is not False,
