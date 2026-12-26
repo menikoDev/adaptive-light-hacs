@@ -47,6 +47,7 @@
           "lamps": "Lamps",
           "lamp_choice": "Choose lamps",
           "presence": "Presence sensors",
+          "door": "Door sensor",
           "lux": "Lux sensor",
           "threshold": "Threshold, lx",
           "window": "Window, min",
@@ -306,6 +307,7 @@
           "lamps": "The lamps this zone turns on and off. A lamp may be in several zones: the zone with the higher priority takes it.",
           "lamp_choice": "On: each lamp gets its own switch. Switch one off to leave it out: it goes off, and no zone turns it on. The last lamp cannot be left out. Needs two lamps or more. Turn it on in one zone only.",
           "presence": "The zone is occupied while any of these sensors is on.",
+          "door": "Optional, for a room with one door. When somebody is seen after the door has closed, the zone stays occupied until it opens, also when they sit still. It lets go after an hour without any sign, for example when a cat is locked in.",
           "lux": "Optional. Without it the zone uses outdoor radiation, if that is set up, or presence alone.",
           "threshold": "Lamps turn on when the weighted lux average over the window is below this, and off when it rises above. 0 follows presence only. Example: 50.",
           "window": "Minutes of lux history in the average. Newer readings weigh more. Default: 10.",
@@ -371,6 +373,7 @@
           "lamps": "Lamps",
           "lamp_choice": "Choose lamps",
           "presence": "Presence sensors",
+          "door": "Door sensor",
           "lux": "Lux sensor",
           "threshold": "Threshold, lx",
           "window": "Window, min",
@@ -630,6 +633,7 @@
           "lamps": "The lamps this zone turns on and off. A lamp may be in several zones: the zone with the higher priority takes it.",
           "lamp_choice": "On: each lamp gets its own switch. Switch one off to leave it out: it goes off, and no zone turns it on. The last lamp cannot be left out. Needs two lamps or more. Turn it on in one zone only.",
           "presence": "The zone is occupied while any of these sensors is on.",
+          "door": "Optional, for a room with one door. When somebody is seen after the door has closed, the zone stays occupied until it opens, also when they sit still. It lets go after an hour without any sign, for example when a cat is locked in.",
           "lux": "Optional. Without it the zone uses outdoor radiation, if that is set up, or presence alone.",
           "threshold": "Lamps turn on when the weighted lux average over the window is below this, and off when it rises above. 0 follows presence only. Example: 50.",
           "window": "Minutes of lux history in the average. Newer readings weigh more. Default: 10.",
@@ -662,6 +666,22 @@
     "sensor": {
       "estimate": {
         "name": "Estimate"
+      },
+      "last_change": {
+        "name": "Last change",
+        "state": {
+          "bright": "Bright enough",
+          "by_hand": "By hand or another automation",
+          "dark": "It got dark",
+          "hours_ended": "Active hours ended",
+          "kept_off": "Kept off, switched off by hand",
+          "lamp_choice": "Choice of lamps",
+          "night_mode": "Night mode",
+          "nobody": "Nobody there",
+          "power": "Power came back",
+          "presence": "Somebody came",
+          "settings": "Settings changed"
+        }
       }
     }
   },
