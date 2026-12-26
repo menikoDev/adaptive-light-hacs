@@ -48,6 +48,8 @@ A short signal is not a hand switch. When a script turns a dark lamp on and it i
 
 An optional lux sensor. The threshold is in lux. The window is in minutes and defaults to 10. The decision uses a weighted average over that window, not the instant reading. Newer samples weigh more. An average below the threshold turns the lamps on. An average above it turns them off. A falling average does not turn them off. Threshold 0 skips this check and follows presence only.
 
+A lamp somebody switched on, in the app, with a cube, or from another automation, stays on although the average is above the threshold. It goes off when somebody switches it off, when the off timeout ends, or when the active hours end. The zone still turns off the lamps it switched on itself. The mark ends when the lamp goes off, and it survives a restart.
+
 ### Priority
 
 An integer, 0 by default. The higher number takes a shared lamp. Only the owning zone calls that lamp.
