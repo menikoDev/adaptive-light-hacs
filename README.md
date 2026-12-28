@@ -140,6 +140,18 @@ When the hours end, or when you turn the switch off, the lamps go off if nobody 
 
 The switch has the attributes `shining` (true while the lamps belong to the plant), `lamps`, `start` and `end`, so an automation that turns everything off can leave these lamps alone.
 
+### Away light
+
+In the evening the lamps look as if somebody were at home. Add it once for the whole home: Settings, Devices & services, Adaptive Light, Add entry, Away light. It is off until you turn on `switch.away_light`.
+
+It runs only while nobody is at home (the entity in "Somebody is at home"; an unknown state counts as away) and while it is dark outside: from about civil dusk until a random moment between the two end times. One lamp is lit at a time. The light goes from room to room, for some minutes through the corridor, stays dark for a while now and then, and ends in the bedroom. Order and times differ every day. A restart goes on with the same evening.
+
+Meanwhile the zones with these lamps rest, so a cat turns nothing on. When somebody comes home, the lamps go off and the zones work as usual at once. When the entrance door moves and nobody is known to be at home, the zones work as usual for 45 minutes. A lamp without power is replaced by another room.
+
+Lamps under "Not while a plant light shines" wait until the plant light is over, for example on the same floor.
+
+The switch has the attributes `active`, `lamp`, `until`, `tonight` (start and end), `lamps`, `missing` (lamps that do not answer) and `enough` (lamps of at least two rooms answer), so an automation can warn you when you leave.
+
 ### Choose lamps
 
 Turn it on in a zone with two lamps or more, and each lamp gets a switch, `switch.<lamp>_in_use`. Switch one off to leave the lamp out: it goes off, and no zone turns it on, also not another zone with the same lamp. The last lamp cannot be left out. A lamp you bring back lights at once when the room is lit. The choice survives a restart.
