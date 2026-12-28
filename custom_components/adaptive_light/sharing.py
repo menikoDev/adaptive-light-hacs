@@ -55,6 +55,12 @@ class SharingMixin:
         if not rows:
             return None
         active = [row for row in rows if row[3]]
+        if not active:
+            # The zone that let the lamp go last also finishes with it, with its own steps.
+            last = self._bus()["owners"].get(lamp)
+            for _rank, zone, mgr, _active in rows:
+                if last == (id(mgr), zone):
+                    return mgr, zone
         pool = active or rows
         pool.sort(key=lambda row: (-row[0], row[1]))
         _rank, zone, mgr, _active = pool[0]
@@ -73,6 +79,16 @@ class SharingMixin:
     def _owns(self, zone: str, lamp: str) -> bool:
         found = self._owner_of(lamp)
         return found is not None and found[0] is self and found[1] == zone
+
+    def _left_lit(self, zone: str) -> bool:
+        """The zone has timed out and owns a lamp that nobody has turned off.
+
+        Another zone was still waiting a moment ago, when this one checked, and is done by now.
+        """
+        return zone in self._released and zone in self.cfg.zones and not self.is_active(zone) and any(
+            self.is_on(lamp) and self._expect.get(lamp) != "off" and self._owns(zone, lamp)
+            for lamp in self.cfg.zones[zone]["lamps"]
+        )
 
     async def _handoff(self, zone: str) -> None:
         spec = self.cfg.zones.get(zone)
