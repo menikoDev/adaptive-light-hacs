@@ -25,6 +25,7 @@ from .night_light import (
     TRANSITION_S, WALL_SWITCH_LEVEL, dim_index, dim_level, next_stage, night_fields, night_light_on, steps_on, wall_switch,
 )
 from .plan import PlanMixin
+from .plant import PlantMixin
 from .persistence import MANUAL_OFF_EPOCH, PersistedState
 from .sharing import SharingMixin
 from .sources import _reading, controller_outdoor  # noqa: F401
@@ -40,7 +41,7 @@ SIGNAL_S = 3.0
 HOURS_CHECK_MIN = 60
 
 
-class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, DecisionLogMixin, DoorMixin, LastChangeMixin, PlanMixin):
+class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, DecisionLogMixin, DoorMixin, LastChangeMixin, PlanMixin, PlantMixin):
     def __init__(self, hass, raw: dict, store=None, now: Callable[[], float] | None = None, local_now: Callable | None = None) -> None:
         self.hass = hass
         self.cfg = Config.from_dict(raw)
@@ -63,6 +64,7 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
         self._present_since: dict[str, float] = {}
         self._init_door()
         self._init_last_change()
+        self._init_plant()
         self._lux_samples: dict[str, list[tuple[float, float]]] = {}
         self._manual_clear: dict[str, int] = {}
         self._expect: dict[str, str] = {}
@@ -158,6 +160,7 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
         self.load_choice(saved.left_out)
         self.by_hand = {lamp for lamp in saved.by_hand if self._lamp_state(lamp) != "off"}
         self._night_hold = set(saved.night_hold)
+        self._load_plant(saved.plant_on, saved.plant_held)
         # A lamp lit by hand before the restart gets the whole still period again.
         self._night_hand = {zone: self.now() for zone in self._night_hold}
         if saved.manual_off_epoch < MANUAL_OFF_EPOCH:
@@ -211,6 +214,7 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
         return PersistedState(
             dict(self.enabled), set(self.manual_off), set(self._night_hold), manual_clear=dict(self._manual_clear),
             left_out=set(self.left_out), by_hand=set(self.by_hand),
+            plant_on=set(self.plant_on), plant_held=set(self._plant_held),
         ).to_dict()
 
     async def apply(self, zone: str) -> str:
@@ -254,6 +258,9 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
         self._lux_hold.discard(zone)
         if self._presence_changed():
             await self._spread_sensor_activity()
+        if await self._plant_step(zone, spec):
+            self._notify()
+            return "plant"
         if not self.enabled.get(zone, True):
             self._log_decision(zone, "disabled", "disabled")
             self._off_since.pop(zone, None)
@@ -461,10 +468,11 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
         """Enabled, inside its hours, and presence, a running off timeout, night hold, or a lux hold."""
         if zone not in self.cfg.zones or not self.enabled.get(zone, True):
             return False
-        if not self._in_active_hours(self.cfg.zones[zone]):
+        if not self._in_active_hours(self.cfg.zones[zone]) and not self.plant_now(zone):
             return False
         return (
-            self.occupied(zone)
+            self.plant_now(zone)
+            or self.occupied(zone)
             or zone in self._night_hold
             or self._timeout_pending(zone)
             or zone in self._lux_hold
@@ -1088,6 +1096,7 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
     def _pending_delay(self, zone: str) -> float | None:
         spec = self.cfg.zones[zone]
         delays: list[float] = self._door_delay(zone)
+        delays.extend(self._plant_delay(zone))
         hours = self._hours_delay(spec)
         if hours is not None:
             delays.append(hours)
@@ -1136,6 +1145,16 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
             hand = self._changed_by_hand(entity, event.data.get("old_state"), new, caused, by_hand)
             self._note_outside(entity, event.data.get("old_state"), new, caused)
             self.note_lamp_change(entity, state, caused_by_us=caused)
+            plant = self._plant_owner(entity)
+            if plant is not None:
+                # The lamp shines for a plant: no rule for a person's light applies to it.
+                if plant[0] is self:
+                    self._plant_changed(plant[1], entity, event.data.get("old_state"), new, caused)
+                    if getattr(event.data.get("old_state"), "state", None) not in ("on", "off"):
+                        await self.apply(plant[1])
+                    self._arm(plant[1])
+                self._notify()
+                return
             if state == "off" and caused:
                 await self._mark_adaptive_lighting([entity], False)
             elif state == "on" and not caused and entity in self.left_out and (

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from .control import clock_minutes
 from .night_light import dim_level, night_fields, steps_on
 
 DISABLED = "disabled"
@@ -21,8 +22,9 @@ KEPT_OFF = "kept_off"
 OTHER_ZONE = "other_zone"
 STAYS_ON = "stays_on"
 IDLE = "idle"
+PLANT = "plant"
 OPTIONS = sorted([
-    DISABLED, OUTSIDE_HOURS, NIGHT_OFF, PRESENT, LEAVING, DIMMING, BRIGHT, KEPT_OFF, OTHER_ZONE, STAYS_ON, IDLE,
+    DISABLED, OUTSIDE_HOURS, NIGHT_OFF, PRESENT, LEAVING, DIMMING, BRIGHT, KEPT_OFF, OTHER_ZONE, STAYS_ON, IDLE, PLANT,
 ])
 
 
@@ -43,6 +45,9 @@ class PlanMixin:
         out = {"state": IDLE, "lamps": lit, "next": [], "leaving": []}
         if not self.enabled.get(zone, True):
             return {**out, "state": DISABLED, "lamps": [lamp for lamp in spec["lamps"] if self.is_on(lamp)]}
+        if self.plant_now(zone):
+            end = self.now() + self._until(spec["plant_end"])
+            return {**out, "state": PLANT, "next": [] if self.occupied(zone) else self._plan_times([(end, {lamp: 0 for lamp in lit})] if lit else [])}
         if not self._in_active_hours(spec):
             return self._plan_after_hours(zone, spec, out)
         if zone in self._night_hold:
@@ -64,6 +69,12 @@ class PlanMixin:
             return {**out, "state": STAYS_ON}
         steps = self._plan_shared(zone, lit, since + self._off_timeout(zone), later=False)
         return {**out, "state": LEAVING if steps else OTHER_ZONE, "next": self._plan_times(steps)}
+
+    def _until(self, clock: str) -> float:
+        """Seconds until the local time ``clock``."""
+        current = self._local()
+        minute = current.hour * 60 + current.minute
+        return ((clock_minutes(clock) - minute) % (24 * 60)) * 60 - current.second - current.microsecond / 1e6
 
     def _plan_present(self, zone: str, spec: dict, out: dict, lit: list[str]) -> dict:
         if not lit:

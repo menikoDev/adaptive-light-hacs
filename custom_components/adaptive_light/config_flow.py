@@ -18,6 +18,7 @@ from .model import (
     STEP_INTERVAL, STEP_INTERVAL_MAX, STEP_PERCENT, WALL_TIMEOUT, WALL_TIMEOUT_MAX,
 )
 from .model import WINDOW_SLOTS, empty_config, normalise, outdoor_block, rgb_channels, unique_key, validate, windows_from_numbered, zone_windows
+from .plant import PLANT_BRIGHTNESS, PLANT_COLOR_TEMP, PLANT_END, PLANT_START
 from .momentary import keep_section, parse_actions, write_action
 
 # Schema keys are the translation keys. The visible words live in strings.json
@@ -116,7 +117,7 @@ def _timeout(value: Any) -> int | None:
     return number
 
 
-_GROUPS = ("color", "brightness_level", "manual_change", "active_hours", "night_mode", "entry", "night_light", "steps", "wall_switch")
+_GROUPS = ("color", "brightness_level", "manual_change", "active_hours", "night_mode", "entry", "night_light", "steps", "wall_switch", "plant_light")
 
 
 def _ranged(user_input: dict, key: str, default: int, low: int, high: int, errors: dict, code: str) -> int:
@@ -380,6 +381,23 @@ class _Fields:
             )),
             current.get("wall_timeout") or WALL_TIMEOUT,
         )
+        plant, plant_sel = self._field("plant", sel.BooleanSelector(), current.get("plant") is True)
+        plant_start, plant_start_sel = self._field("plant_start", sel.TimeSelector(), current.get("plant_start") or PLANT_START)
+        plant_end, plant_end_sel = self._field("plant_end", sel.TimeSelector(), current.get("plant_end") or PLANT_END)
+        plant_bright, plant_bright_sel = self._field(
+            "plant_brightness",
+            sel.NumberSelector(sel.NumberSelectorConfig(
+                min=1, max=100, step=1, unit_of_measurement="%", mode=sel.NumberSelectorMode.SLIDER,
+            )),
+            current.get("plant_brightness") or PLANT_BRIGHTNESS,
+        )
+        plant_kelvin, plant_kelvin_sel = self._field(
+            "plant_color_temp",
+            sel.ColorTempSelector(sel.ColorTempSelectorConfig(
+                unit=sel.ColorTempSelectorUnit.KELVIN, min=2000, max=6500,
+            )),
+            current.get("plant_color_temp") or PLANT_COLOR_TEMP,
+        )
         choice, choice_sel = self._field("lamp_choice", sel.BooleanSelector(), current.get("lamp_choice") is True)
         use_hours, use_hours_sel = self._field(
             "active_hours", sel.BooleanSelector(), current.get("active_hours") is True,
@@ -408,6 +426,10 @@ class _Fields:
             steps: steps_sel, step_count: step_count_sel, step_percent: step_percent_sel, step_interval: step_interval_sel,
         })
         wall_key, wall_section = _group("wall_switch", {wall: wall_sel, wall_timeout: wall_timeout_sel})
+        plant_key, plant_section = _group("plant_light", {
+            plant: plant_sel, plant_start: plant_start_sel, plant_end: plant_end_sel,
+            plant_bright: plant_bright_sel, plant_kelvin: plant_kelvin_sel,
+        })
         entry_key, entry_section = _group("entry", {
             day_delay: day_delay_sel, night_entry: night_entry_sel, night_delay: night_delay_sel,
         })
@@ -417,7 +439,7 @@ class _Fields:
             color_key: color_section, bright_key: bright_section, manual_key: manual_section,
             hours_key: hours_section, **groups, night_light_key: night_light_section, steps_key: steps_section,
             wall_key: wall_section,
-            night_key: night_section,
+            night_key: night_section, plant_key: plant_section,
         })
 
     def _parse(self, user_input: dict) -> tuple[dict | None, dict]:
@@ -523,6 +545,12 @@ class _Fields:
         step_percent = _ranged(user_input, "step_percent", STEP_PERCENT, 1, 100, errors, "bad_percent")
         step_interval = _ranged(user_input, "step_interval", STEP_INTERVAL, 1, STEP_INTERVAL_MAX, errors, "bad_step_interval")
         wall_timeout = _ranged(user_input, "wall_timeout", WALL_TIMEOUT, 1, WALL_TIMEOUT_MAX, errors, "bad_wall_timeout")
+        plant_start = _hhmm(user_input.get("plant_start")) or PLANT_START
+        plant_end = _hhmm(user_input.get("plant_end")) or PLANT_END
+        if plant_start == plant_end:
+            errors["plant_end"] = "bad_night_light_window"
+        plant_brightness = _ranged(user_input, "plant_brightness", PLANT_BRIGHTNESS, 1, 100, errors, "bad_percent")
+        plant_color_temp = _ranged(user_input, "plant_color_temp", PLANT_COLOR_TEMP, 1000, 10000, errors, "bad_color_temp")
         if errors:
             return None, errors
         coefficient = 1
@@ -547,6 +575,8 @@ class _Fields:
             "step_count": step_count, "step_percent": step_percent, "step_interval": step_interval,
             "lamp_choice": user_input.get("lamp_choice") is True,
             "wall_switch": user_input.get("wall_switch") is True, "wall_timeout": wall_timeout,
+            "plant": user_input.get("plant") is True, "plant_start": plant_start, "plant_end": plant_end,
+            "plant_brightness": plant_brightness, "plant_color_temp": plant_color_temp,
         }, {}
 
     def _store(self, parsed: dict) -> str:

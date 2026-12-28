@@ -42,6 +42,9 @@ class SharingMixin:
         return any(entity in mgr.manual_off for mgr in self._peers() if entity in mgr._lamps or mgr is self)
 
     def _owner_of(self, lamp: str):
+        plant = self._plant_owner(lamp)
+        if plant is not None:
+            return plant
         rows = []
         for mgr in self._peers():
             for zone, spec in mgr.cfg.zones.items():

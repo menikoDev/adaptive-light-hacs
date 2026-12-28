@@ -12,6 +12,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from .plant import PLANT_BRIGHTNESS, PLANT_COLOR_TEMP, PLANT_END, PLANT_START
+
 CONFIG_VERSION = 5
 KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,40}$")
 
@@ -396,6 +398,11 @@ def _zone(raw: Any, used: set[str]) -> dict | None:
         "lamp_choice": raw.get("lamp_choice") is True,
         "wall_switch": raw.get("wall_switch") is True,
         "wall_timeout": bounded(raw.get("wall_timeout"), WALL_TIMEOUT, 1, WALL_TIMEOUT_MAX),
+        "plant": raw.get("plant") is True,
+        "plant_start": _clock(raw.get("plant_start"), PLANT_START),
+        "plant_end": _clock(raw.get("plant_end"), PLANT_END),
+        "plant_brightness": bounded(raw.get("plant_brightness"), PLANT_BRIGHTNESS, 1, 100),
+        "plant_color_temp": bounded(raw.get("plant_color_temp"), PLANT_COLOR_TEMP, 1000, 10000),
     }
 
 
