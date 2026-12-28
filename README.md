@@ -38,6 +38,8 @@ One or more `binary_sensor` entities. The zone is occupied when any of them is o
 
 `sensor.<zone>_last_change` tells why a lamp of the zone went on or off last: somebody came, it got dark, nobody there, bright enough, by hand or another automation, and so on. Kept off means that somebody switched the lamp off by hand, so the zone did not turn it on. The attributes `turned`, `lamps` and `at` tell what happened and when. For a lamp shared by several zones, only the zone that switched it reports the change.
 
+`sensor.<zone>_plan` (Next steps) tells what happens next. The state says why the light is as it is now: somebody is there, nobody there and off soon, dimming, bright enough, kept off by hand, and so on. The attribute `next` lists the steps with their time and the level of every lamp in percent, 0 is off. While somebody is there, `leaving` lists the same steps in seconds after the last person has left. For a lamp in several zones the zone that lets it go last decides.
+
 ### Renamed or missing entities
 
 When you rename a lamp or sensor in Home Assistant, the zone follows the new id by itself and saves it in its settings. If a saved lamp or sensor no longer exists at all, a warning appears in Settings > System > Repairs. It names the zone and the lost entity. Pick the entity again in the zone settings; the warning goes away by itself once every entity exists.
