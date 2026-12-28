@@ -128,6 +128,18 @@ At night, while somebody stays in the zone, the night light grows one step brigh
 
 At any hour, when the off timeout ends, the lamps do not go dark at once. They dim one step every interval and turn off after the last one: with the defaults, 90 seconds of dimming. Any presence sensor turning on brings the light back at once: the night step at night, Adaptive Lighting by day. A step is never more than an even share of the level the lamp had, so a dim lamp does not go almost dark on the first step. After off, the lamp comes back with the light from before dimming. Only the presence timeout dims. A lux average above the threshold, night auto-off, and the end of active hours still turn lamps off at once.
 
+### Plant light
+
+For a plant under a lamp. Turn it on in the settings of the zone, set the hours (09:00 to 19:00), the brightness (100 %) and the color temperature (5000 K). The zone then gets the switch `switch.<zone>_plant_light`. It is off until you turn it on.
+
+While the switch is on, all lamps of the zone shine with this light inside the hours, also with nobody there, in a bright room, and after a restart. The off timeout, the lux threshold, night light, night auto-off, active hours, and other zones with the same lamp do nothing to them, and Adaptive Lighting is told to leave them alone. A paused zone gives no plant light.
+
+What you change by hand stays for 5 minutes, then the plant gets its light back. A lamp that lost its power gets the light as soon as it is back. The zone looks at its lamps once a minute and repeats a command that got lost.
+
+When the hours end, or when you turn the switch off, the lamps go off if nobody is there. With somebody there they stay on and follow the zone again.
+
+The switch has the attributes `shining` (true while the lamps belong to the plant), `lamps`, `start` and `end`, so an automation that turns everything off can leave these lamps alone.
+
 ### Choose lamps
 
 Turn it on in a zone with two lamps or more, and each lamp gets a switch, `switch.<lamp>_in_use`. Switch one off to leave the lamp out: it goes off, and no zone turns it on, also not another zone with the same lamp. The last lamp cannot be left out. A lamp you bring back lights at once when the room is lit. The choice survives a restart.
