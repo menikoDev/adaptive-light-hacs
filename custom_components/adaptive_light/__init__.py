@@ -12,6 +12,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.start import async_at_started
 
+from .away import AwayLight
 from .bus import shared_bus
 from .const import CONF_CONFIG, DOMAIN, PLATFORMS
 from .entities import describe, missing, rename
@@ -35,6 +36,8 @@ def _runtimes(hass: HomeAssistant) -> dict:
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     raw = entry_config(entry)
     mgr = AdaptiveLightManager(hass, raw, store=HassStateStore(hass, entry.entry_id))
+    if mgr.cfg.away is not None:
+        mgr.away = AwayLight(hass, mgr.cfg.away, entry.entry_id)
     actions = MomentaryActions(hass, raw)
     await mgr.async_load()
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = mgr
@@ -159,6 +162,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if mgr.cfg.zones and not any(zone in saved.zones for zone in mgr.cfg.zones):
         removed = set(mgr._lamps)
     mgr.async_stop()
+    if mgr.away is not None:
+        mgr.away.async_stop()
     await mgr.reassign(removed)
     if actions is not None:
         actions.async_stop()

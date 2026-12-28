@@ -17,7 +17,8 @@ from .model import (
     NIGHT_LIGHT_BRIGHTNESS, NIGHT_LIGHT_COLOR_TEMP, NIGHT_LIGHT_END, NIGHT_LIGHT_START, STEP_COUNT, STEP_COUNT_MAX,
     STEP_INTERVAL, STEP_INTERVAL_MAX, STEP_PERCENT, WALL_TIMEOUT, WALL_TIMEOUT_MAX,
 )
-from .model import WINDOW_SLOTS, empty_config, normalise, outdoor_block, rgb_channels, unique_key, validate, windows_from_numbered, zone_windows
+from .model import AWAY_HOME, WINDOW_SLOTS, away_block, empty_config, normalise, outdoor_block, rgb_channels, unique_key, validate, windows_from_numbered, zone_windows
+from .away import AWAY_BRIGHTNESS, AWAY_FROM, AWAY_UNTIL
 from .plant import PLANT_BRIGHTNESS, PLANT_COLOR_TEMP, PLANT_END, PLANT_START
 from .momentary import keep_section, parse_actions, write_action
 
@@ -635,7 +636,7 @@ class _Fields:
             raw = data.get(CONF_CONFIG)
         return raw if isinstance(raw, dict) else {}
 
-    def _other_outdoor(self) -> bool:
+    def _other_outdoor(self, part: str = "outdoor") -> bool:
         getter = getattr(self, "_async_current_entries", None)
         if not callable(getter):
             return False
@@ -643,7 +644,7 @@ class _Fields:
         for entry in getter() or []:
             if own and getattr(entry, "entry_id", None) == own:
                 continue
-            if isinstance(self._entry_config(entry).get("outdoor"), dict):
+            if isinstance(self._entry_config(entry).get(part), dict):
                 return True
         return False
 
@@ -703,6 +704,52 @@ class _Fields:
         return self.async_show_form(step_id="outdoor", data_schema=self._outdoor_schema(self._outdoor_current()))
 
 
+    def _away_schema(self, current: dict) -> vol.Schema:
+        def lamps(multiple: bool):
+            return sel.EntitySelector(sel.EntitySelectorConfig(domain="light", multiple=multiple))
+
+        rows = [
+            self._field("home", sel.EntitySelector(sel.EntitySelectorConfig(domain=list(AWAY_HOME), multiple=False)), current.get("home")),
+            self._field("rooms", lamps(True), current.get("rooms")),
+            self._optional("bedroom", lamps(False), current.get("bedroom")),
+            self._optional("passage", lamps(False), current.get("passage")),
+            self._optional("plant_lamps", lamps(True), current.get("plant_lamps")),
+            self._optional(
+                "door",
+                sel.EntitySelector(sel.EntitySelectorConfig(domain="binary_sensor", device_class=["door", "opening"], multiple=False)),
+                current.get("door"),
+            ),
+            self._field("from", sel.TimeSelector(), current.get("from") or AWAY_FROM),
+            self._field("until", sel.TimeSelector(), current.get("until") or AWAY_UNTIL),
+            self._field(
+                "brightness",
+                sel.NumberSelector(sel.NumberSelectorConfig(min=1, max=100, step=1, unit_of_measurement="%", mode=sel.NumberSelectorMode.SLIDER)),
+                current.get("brightness") or AWAY_BRIGHTNESS,
+            ),
+        ]
+        return vol.Schema(dict(rows))
+
+    async def async_step_away(self, user_input=None):
+        """The away light: one for the whole home."""
+        if not self._saving and self._other_outdoor("away"):
+            return self.async_abort(reason="away_configured")
+        if user_input is None:
+            return self.async_show_form(step_id="away", data_schema=self._away_schema(away_block(self.cfg.get("away") or {})))
+        errors = {}
+        saved = away_block({**user_input, "from": _hhmm(user_input.get("from")), "until": _hhmm(user_input.get("until"))})
+        if not saved["home"]:
+            errors["home"] = "need_home"
+        if not saved["rooms"]:
+            errors["rooms"] = "need_lamps"
+        if errors:
+            return self.async_show_form(step_id="away", data_schema=self._away_schema(user_input), errors=errors)
+        cfg = {**empty_config(), "away": saved}
+        if self._saving:
+            self._write_options("Away Light", cfg)
+            return self.async_create_entry(title="", data={CONF_CONFIG: cfg})
+        return self.async_create_entry(title="Away Light", data={CONF_CONFIG: cfg})
+
+
 class AdaptiveLightConfigFlow(_Fields, config_entries.ConfigFlow, domain=DOMAIN):
     """Create one zone. A second zone is a second entry, not a second step."""
 
@@ -714,7 +761,7 @@ class AdaptiveLightConfigFlow(_Fields, config_entries.ConfigFlow, domain=DOMAIN)
         self._zone = ""
 
     async def async_step_user(self, user_input=None):
-        return self.async_show_menu(step_id="user", menu_options=["zone", "outdoor"])
+        return self.async_show_menu(step_id="user", menu_options=["zone", "away", "outdoor"])
 
     @staticmethod
     @callback
@@ -752,6 +799,8 @@ class AdaptiveLightOptionsFlow(_Fields, config_entries.OptionsFlow):
         self._load()
         if isinstance(self.cfg.get("outdoor"), dict) and not self._zone:
             return await self.async_step_outdoor()
+        if isinstance(self.cfg.get("away"), dict) and not self._zone:
+            return await self.async_step_away()
         return await self.async_step_zone()
 
     async def async_step_momentary(self, user_input=None):

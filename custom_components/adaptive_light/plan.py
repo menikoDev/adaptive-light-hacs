@@ -23,8 +23,9 @@ OTHER_ZONE = "other_zone"
 STAYS_ON = "stays_on"
 IDLE = "idle"
 PLANT = "plant"
+AWAY = "away"
 OPTIONS = sorted([
-    DISABLED, OUTSIDE_HOURS, NIGHT_OFF, PRESENT, LEAVING, DIMMING, BRIGHT, KEPT_OFF, OTHER_ZONE, STAYS_ON, IDLE, PLANT,
+    DISABLED, OUTSIDE_HOURS, NIGHT_OFF, PRESENT, LEAVING, DIMMING, BRIGHT, KEPT_OFF, OTHER_ZONE, STAYS_ON, IDLE, PLANT, AWAY,
 ])
 
 
@@ -48,6 +49,8 @@ class PlanMixin:
         if self.plant_now(zone):
             end = self.now() + self._until(spec["plant_end"])
             return {**out, "state": PLANT, "next": [] if self.occupied(zone) else self._plan_times([(end, {lamp: 0 for lamp in lit})] if lit else [])}
+        if self.away_zone(zone):
+            return {**out, "state": AWAY, "lamps": [lamp for lamp in spec["lamps"] if self.is_on(lamp)]}
         if not self._in_active_hours(spec):
             return self._plan_after_hours(zone, spec, out)
         if zone in self._night_hold:

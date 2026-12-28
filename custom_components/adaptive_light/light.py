@@ -264,3 +264,28 @@ def _light_close(state, fields: dict) -> bool:
     if any(key in fields for key in _COLOR_KEYS if key not in ("rgb_color", "color_temp_kelvin")):
         return False
     return True
+
+
+async def mark_adaptive_lighting(hass, lamps: list[str], manual: bool | str) -> None:
+    """Ask Adaptive Lighting not to adapt one attribute, or to take the lamp back.
+
+    ``manual`` is ``"color"``, ``"brightness"``, or True for both. False clears
+    every mark. A held color that is empty does not reach this method: there is
+    nothing to protect, and the call would force Adaptive Lighting to adapt.
+    Clearing happens only after the lamp is already off, so that service cannot
+    turn it back on. The switch's own settings are left alone.
+    """
+    if not lamps:
+        return
+    services = getattr(hass, "services", None)
+    has = getattr(services, "has_service", None)
+    if not callable(has) or not has("adaptive_lighting", "set_manual_control"):
+        return
+    try:
+        await services.async_call(
+            "adaptive_lighting",
+            "set_manual_control",
+            {"lights": list(lamps), "manual_control": manual},
+        )
+    except Exception:
+        return
