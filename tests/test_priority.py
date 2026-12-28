@@ -281,7 +281,7 @@ def test_a_turn_off_from_another_entry_does_not_stick_and_an_external_off_blocks
 def test_an_idle_zone_turns_off_a_shared_lamp_handed_back():
     """The fridge times out, the living room owns the lamp, then times out too.
 
-    Ownership falls back to the fridge, which is already idle. It must turn the lamp off.
+    Nobody is left. The living room let go last, so it finishes with the lamp itself.
     """
     home = Home()
     lamp = "light.living_room_top_lamp_bottom"
@@ -314,7 +314,7 @@ def test_an_idle_zone_turns_off_a_shared_lamp_handed_back():
     home.services.calls.clear()
     home.t = 40
     assert run(mgr.apply("living_room_zone")) == "off"
-    assert mgr._owner_of(lamp)[1] == "living_room_refrigerator"
+    assert mgr._owner_of(lamp)[1] == "living_room_zone"
     assert not mgr.occupied("living_room_refrigerator")
     assert not mgr.is_active("living_room_refrigerator")
     assert ("light", "turn_off", {"entity_id": [lamp]}) in home.services.calls
