@@ -56,6 +56,8 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
         self._hand_wait: set[str] = set()
         self._night_hold: set[str] = set()
         self._last_motion: dict[str, float] = {}
+        # Zones held off at night where somebody lit or changed a lamp by hand, and when.
+        self._night_hand: dict[str, float] = {}
         self._seen: dict[str, bool] = {}
         self._off_since: dict[str, float] = {}
         self._present_since: dict[str, float] = {}
@@ -156,6 +158,8 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
         self.load_choice(saved.left_out)
         self.by_hand = {lamp for lamp in saved.by_hand if self._lamp_state(lamp) != "off"}
         self._night_hold = set(saved.night_hold)
+        # A lamp lit by hand before the restart gets the whole still period again.
+        self._night_hand = {zone: self.now() for zone in self._night_hold}
         if saved.manual_off_epoch < MANUAL_OFF_EPOCH:
             self.manual_off.clear()
         cleared = False
@@ -271,6 +275,11 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
         await self._night_light_edge(zone, spec)
         if self._night_quiet(zone, spec):
             self._off_since.pop(zone, None)
+            if self._night_hand_wait(zone, spec) > 0:
+                # The light somebody asked for stays. The other lamps stay off.
+                self._log_decision(zone, "wait", "night-by-hand")
+                self._notify()
+                return "night"
             self._log_decision(zone, "off", "night-mode")
             await self._set_lamps(zone, spec["lamps"], "off", "night-mode")
             self._notify()
@@ -553,8 +562,41 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
         if self.now() - last < float(spec["night_still"]) * 60:
             return False
         self._night_hold.add(zone)
+        self._night_hand.pop(zone, None)
         self.save()
         return True
+
+    def _night_hand_wait(self, zone: str, spec: dict) -> float:
+        """Seconds a light set by hand still stays on in a zone that night auto-off holds dark."""
+        at = self._night_hand.get(zone)
+        return 0.0 if at is None else float(spec["night_still"]) * 60 - (self.now() - at)
+
+    def _changed_by_hand(self, entity: str, old, new, caused: bool | None, by_hand: bool) -> bool:
+        """Somebody, or another automation, lit this lamp or asked for another light on it.
+
+        A lit lamp that only reports a new value does not count: lamps settle for a while
+        after every step of Adaptive Lighting, and the night would never be still.
+        """
+        if caused or getattr(new, "state", None) != "on" or _adaptive_lighting_context(new):
+            return False
+        if by_hand or self._powered_on(entity, old, new):
+            return True
+        return self._asked_for(new) and _reported_light(old) != _reported_light(new)
+
+    def _note_night_hand(self, entity: str) -> None:
+        """A hand on a lamp is a sign of somebody awake: the still period of its zones starts again.
+
+        In a zone already held dark the hold stays, so one lamp lit by hand does not bring
+        the others back. Only a presence sensor does that.
+        """
+        for zone, spec in self.cfg.zones.items():
+            if entity not in spec["lamps"] or not spec.get("night"):
+                continue
+            if zone in self._night_hold:
+                self._night_hand[zone] = self.now()
+            else:
+                self._last_motion[zone] = self.now()
+            self._arm(zone)
 
     async def _set_lamps(self, zone: str, lamps: list[str], want: str, reason: str, owned: bool = True) -> None:
         spec = self.cfg.zones.get(zone) or {}
@@ -1054,6 +1096,8 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
             last = self._last_motion.get(zone)
             if last is not None:
                 delays.append(float(spec["night_still"]) * 60 - (self.now() - last))
+        if zone in self._night_hold:
+            delays.append(self._night_hand_wait(zone, spec))
         if float(spec.get("threshold") or 0) > 0:
             samples = self._lux_samples.get(zone) or []
             window = float(spec.get("window") or 10) * 60.0
@@ -1083,6 +1127,7 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
                     mgr._wall.discard(entity)
             caused = self._caused_by_us(new)
             by_hand = state == "on" and self._lit_by_hand(entity, new, caused)
+            hand = self._changed_by_hand(entity, event.data.get("old_state"), new, caused, by_hand)
             self._note_outside(entity, event.data.get("old_state"), new, caused)
             self.note_lamp_change(entity, state, caused_by_us=caused)
             if state == "off" and caused:
@@ -1104,6 +1149,8 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
                     self._start_off_timer(entity)
                 elif entity in self._wall:
                     self._extend_wall(entity)
+            if hand:
+                self._note_night_hand(entity)
             self._notify()
         radiation, _factor = controller_outdoor(self.hass)
         for zone, spec in self.cfg.zones.items():
