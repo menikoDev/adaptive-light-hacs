@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from homeassistant.components.switch import SwitchEntity
 
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
@@ -20,7 +22,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
     lamps = [LampInUse(mgr, zone, lamp) for zone, lamp in mgr.choice_lamps() if lamp not in taken]
     plants = [PlantLight(mgr, zone) for zone in mgr.plant_zones()]
     _forget_old(hass, entry, {item.unique_id for item in lamps + plants})
-    async_add_entities([ZoneEnabled(mgr, zone) for zone in mgr.cfg.zone_order] + plants + lamps)
+    async_add_entities([ZoneEnabled(mgr, zone) for zone in mgr.cfg.zone_order] + plants + lamps + ([AwaySwitch(mgr)] if mgr.away is not None else []))
 
 
 def _forget_old(hass, entry, keep: set[str]) -> None:
@@ -113,3 +115,50 @@ class LampInUse(AdaptiveEntity, SwitchEntity):
             await self.mgr.set_in_use(self._zone, self._lamp, False)
         except LastLampError as err:
             raise ServiceValidationError(translation_domain=DOMAIN, translation_key="last_lamp") from err
+
+
+class AwaySwitch(AdaptiveEntity, SwitchEntity, RestoreEntity):
+    """On: with nobody at home the lamps live an evening of their own."""
+
+    _attr_icon = "mdi:home-lightbulb"
+    # They change all evening long, the history needs only the state.
+    _unrecorded_attributes = frozenset({"lamp", "until", "tonight"})
+
+    def __init__(self, mgr) -> None:
+        super().__init__(mgr, "switch", "away_light", None, DeviceInfo(
+            identifiers={(DOMAIN, "away_light")}, name="Adaptive Light: Away Light", manufacturer="Adaptive Light", model="Away Light",
+        ))
+        # Its name is the name of the device.
+        self._attr_has_entity_name = True
+
+    @property
+    def is_on(self) -> bool:
+        return self.mgr.away.on
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        away = self.mgr.away
+        steps = away.evening()
+        now = away.now()
+        until = next((end for start, end, _lamp in steps if start <= now < end), None) if away.active else None
+        return {
+            "active": away.active, "lamp": away.lamp, "until": until and until.isoformat(timespec="seconds"),
+            "tonight": [steps[0][0].isoformat(timespec="minutes"), steps[-1][1].isoformat(timespec="minutes")] if steps else [],
+            "lamps": away.lamps, "missing": away.missing(), "enough": away.enough(),
+        }
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        away = self.mgr.away
+        self.async_on_remove(away.add_listener(self.async_write_ha_state))
+        last = await self.async_get_last_state()
+        if last is not None:
+            away.on = last.state == "on"
+            away.unfinished = last.attributes.get("active") is True
+        await away.async_start()
+
+    async def async_turn_on(self, **kwargs) -> None:
+        await self.mgr.away.async_set(True)
+
+    async def async_turn_off(self, **kwargs) -> None:
+        await self.mgr.away.async_set(False)

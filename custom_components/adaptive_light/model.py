@@ -12,10 +12,15 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from .away import AWAY_BRIGHTNESS, AWAY_FROM, AWAY_UNTIL
 from .plant import PLANT_BRIGHTNESS, PLANT_COLOR_TEMP, PLANT_END, PLANT_START
 
 CONFIG_VERSION = 5
 KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,40}$")
+
+
+# What can tell that somebody is at home: on, home, or more than zero.
+AWAY_HOME = ("input_boolean", "binary_sensor", "person", "group", "zone")
 
 
 def empty_config() -> dict:
@@ -416,6 +421,24 @@ def outdoor_block(raw: Any) -> dict:
     return {"radiation": radiation, "factor": _factor(raw.get("factor"), 0.6)}
 
 
+def away_block(raw: dict) -> dict:
+    """The away light of the whole home."""
+    def one(key: str, *domains: str) -> str:
+        value = raw.get(key) or ""
+        return value if isinstance(value, str) and value.split(".", 1)[0] in domains else ""
+
+    def lamps(key: str) -> list[str]:
+        items = raw.get(key) if isinstance(raw.get(key), list) else []
+        return list(dict.fromkeys(item for item in items if isinstance(item, str) and item.startswith("light.")))
+
+    return {
+        "home": one("home", *AWAY_HOME), "rooms": lamps("rooms"), "bedroom": one("bedroom", "light"),
+        "passage": one("passage", "light"), "plant_lamps": lamps("plant_lamps"), "door": one("door", "binary_sensor"),
+        "from": _clock(raw.get("from"), AWAY_FROM), "until": _clock(raw.get("until"), AWAY_UNTIL),
+        "brightness": bounded(raw.get("brightness"), AWAY_BRIGHTNESS, 1, 100),
+    }
+
+
 def normalise(raw: Any) -> dict:
     """Keep only zones that have the four fields. Older shapes are dropped, not converted."""
     out = empty_config()
@@ -430,6 +453,8 @@ def normalise(raw: Any) -> dict:
         out["zones"].append(zone)
     if isinstance(raw.get("outdoor"), dict):
         out["outdoor"] = outdoor_block(raw["outdoor"])
+    if isinstance(raw.get("away"), dict):
+        out["away"] = away_block(raw["away"])
     return out
 
 
@@ -481,15 +506,18 @@ class Config:
     zones: dict[str, dict]
     zone_order: list[str]
     outdoor: dict | None = None
+    away: dict | None = None
 
     @classmethod
     def from_dict(cls, raw: Any) -> "Config":
         data = normalise(raw)
         zones = {z["key"]: z for z in data["zones"]}
-        return cls(CONFIG_VERSION, zones, [z["key"] for z in data["zones"]], data.get("outdoor"))
+        return cls(CONFIG_VERSION, zones, [z["key"] for z in data["zones"]], data.get("outdoor"), data.get("away"))
 
     def to_dict(self) -> dict:
         out = {"version": CONFIG_VERSION, "zones": [self.zones[k] for k in self.zone_order]}
         if self.outdoor is not None:
             out["outdoor"] = dict(self.outdoor)
+        if self.away is not None:
+            out["away"] = dict(self.away)
         return out

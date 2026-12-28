@@ -11,6 +11,7 @@ from typing import Any, Callable
 
 # Zone fields that hold entity ids, in the order the settings form shows them.
 ZONE_FIELDS = ("lamps", "presence", "door", "lux")
+AWAY_FIELDS = ("home", "rooms", "bedroom", "passage", "plant_lamps", "door")
 
 
 def rename(raw: Any, old: str, new: str) -> tuple[Any, bool]:
@@ -61,6 +62,12 @@ def missing(raw: Any, exists: Callable[[str], bool]) -> list[tuple[str, str, str
             for entity in _ids(value):
                 if "." in entity and entity.split(".", 1)[0] == "sensor" and not exists(entity):
                     out.append(("outdoor", str(field), entity))
+    away = raw.get("away")
+    if isinstance(away, dict):
+        for field in AWAY_FIELDS:
+            for entity in _ids(away.get(field)):
+                if not exists(entity) and all(item[2] != entity for item in out):
+                    out.append(("away", field, entity))
     return out
 
 

@@ -91,7 +91,7 @@ def _entry(data, title):
 def test_one_window_creates_one_zone_and_another_entry_is_independent():
     flow = Wizard()
     menu = sub(flow, "user")
-    assert menu["type"] == "menu" and menu["menu_options"] == ["zone", "outdoor"]
+    assert menu["type"] == "menu" and menu["menu_options"] == ["zone", "away", "outdoor"]
     form = sub(flow, "zone")
     assert form["type"] == "form" and form["step_id"] == "zone"
     assert names(form) == FIELDS

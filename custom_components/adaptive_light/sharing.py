@@ -41,6 +41,15 @@ class SharingMixin:
     def _manual_blocked(self, entity: str) -> bool:
         return any(entity in mgr.manual_off for mgr in self._peers() if entity in mgr._lamps or mgr is self)
 
+    def _away_holds(self, lamp: str) -> bool:
+        """The away light plays with this lamp now."""
+        away = self._bus().get("away")
+        return away is not None and away.holds(lamp)
+
+    def away_zone(self, zone: str) -> bool:
+        """A zone with such a lamp rests as a whole."""
+        return any(self._away_holds(lamp) for lamp in self.cfg.zones[zone]["lamps"])
+
     def _owner_of(self, lamp: str):
         plant = self._plant_owner(lamp)
         if plant is not None:

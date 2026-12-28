@@ -25,17 +25,20 @@
       "bad_step_count": "Enter 1 to 10 steps",
       "bad_step_interval": "Enter the interval in seconds, from 1 to 3600",
       "bad_night_light_window": "From and Until must differ",
-      "bad_wall_timeout": "Enter the long timeout in seconds, from 1 to 14400"
+      "bad_wall_timeout": "Enter the long timeout in seconds, from 1 to 14400",
+      "need_home": "Pick what tells that somebody is at home"
     },
     "abort": {
-      "already_configured": "Outdoor light is already configured"
+      "already_configured": "Outdoor light is already configured",
+      "away_configured": "The away light is already set up"
     },
     "step": {
       "user": {
         "title": "Adaptive Light",
-        "description": "A zone, or the outdoor radiation used when a zone has no lux sensor.",
+        "description": "A zone, the away light for the whole home, or the outdoor radiation used when a zone has no lux sensor.",
         "menu_options": {
           "zone": "Zone",
+          "away": "Away light",
           "outdoor": "Outdoor light"
         }
       },
@@ -356,6 +359,32 @@
           "duration": "Duration, s",
           "return": "Return"
         }
+      },
+      "away": {
+        "title": "Away light",
+        "description": "In the evening the lamps look as if somebody were at home. It runs only while nobody is at home and it is dark outside, with another order and other times every day. Meanwhile the zones of these lamps rest. Turn it on with its switch.",
+        "data": {
+          "home": "Somebody is at home",
+          "rooms": "Lamps of the rooms",
+          "bedroom": "Bedroom lamp",
+          "passage": "Corridor lamp",
+          "plant_lamps": "Not while a plant light shines",
+          "door": "Entrance door",
+          "from": "Ends, earliest",
+          "until": "Ends, latest",
+          "brightness": "Brightness"
+        },
+        "data_description": {
+          "home": "A switch or a person that is on while somebody is at home. Unknown counts as away.",
+          "rooms": "One of them is lit at a time. The first one is used mostly in the early evening, so put the kitchen there.",
+          "bedroom": "Lit now and then, and for 20 to 40 minutes at the end of the evening.",
+          "passage": "Lit for a few minutes on the way from room to room.",
+          "plant_lamps": "Lamps near a plant light, for example on the same floor. That floor is lit already.",
+          "door": "Somebody without a known phone came in: for 45 minutes the zones work as usual.",
+          "from": "The evening ends at another moment every day, between these two times.",
+          "until": "The evening ends at another moment every day, between these two times.",
+          "brightness": "A little more or less every time."
+        }
       }
     }
   },
@@ -385,7 +414,8 @@
       "bad_step_count": "Enter 1 to 10 steps",
       "bad_step_interval": "Enter the interval in seconds, from 1 to 3600",
       "bad_night_light_window": "From and Until must differ",
-      "bad_wall_timeout": "Enter the long timeout in seconds, from 1 to 14400"
+      "bad_wall_timeout": "Enter the long timeout in seconds, from 1 to 14400",
+      "need_home": "Pick what tells that somebody is at home"
     },
     "step": {
       "zone": {
@@ -705,6 +735,32 @@
           "duration": "Duration, s",
           "return": "Return"
         }
+      },
+      "away": {
+        "title": "Away light",
+        "description": "In the evening the lamps look as if somebody were at home. It runs only while nobody is at home and it is dark outside, with another order and other times every day. Meanwhile the zones of these lamps rest. Turn it on with its switch.",
+        "data": {
+          "home": "Somebody is at home",
+          "rooms": "Lamps of the rooms",
+          "bedroom": "Bedroom lamp",
+          "passage": "Corridor lamp",
+          "plant_lamps": "Not while a plant light shines",
+          "door": "Entrance door",
+          "from": "Ends, earliest",
+          "until": "Ends, latest",
+          "brightness": "Brightness"
+        },
+        "data_description": {
+          "home": "A switch or a person that is on while somebody is at home. Unknown counts as away.",
+          "rooms": "One of them is lit at a time. The first one is used mostly in the early evening, so put the kitchen there.",
+          "bedroom": "Lit now and then, and for 20 to 40 minutes at the end of the evening.",
+          "passage": "Lit for a few minutes on the way from room to room.",
+          "plant_lamps": "Lamps near a plant light, for example on the same floor. That floor is lit already.",
+          "door": "Somebody without a known phone came in: for 45 minutes the zones work as usual.",
+          "from": "The evening ends at another moment every day, between these two times.",
+          "until": "The evening ends at another moment every day, between these two times.",
+          "brightness": "A little more or less every time."
+        }
       }
     }
   },
@@ -727,7 +783,8 @@
           "power": "Power came back",
           "presence": "Somebody came",
           "settings": "Settings changed",
-          "plant": "Plant light"
+          "plant": "Plant light",
+          "away": "Away light"
         }
       },
       "plan": {
@@ -744,7 +801,8 @@
           "outside_hours": "Outside its hours",
           "present": "Somebody is there",
           "stays_on": "Stays on until switched off",
-          "plant": "Plant light is on"
+          "plant": "Plant light is on",
+          "away": "Away light is on"
         }
       }
     },

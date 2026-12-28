@@ -15,6 +15,7 @@ from .door import DoorMixin
 from .last_change import KEPT_OFF, LastChangeMixin
 from .lamp_choice import LampChoiceMixin
 from .light import (  # noqa: F401  (_service_color is imported from here by tests)
+    mark_adaptive_lighting,
     _adaptive_lighting_context, _group_lamps, _light_close, _manual_control, _reported_light, _service_color,
     _with_lamp_light,
 )
@@ -97,6 +98,8 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
         self._soft: dict[str, dict] = {}
         self._sent_level: dict[str, tuple[float, int | None]] = {}
         self._stopped = False
+        # The away light of the home, in the entry that sets it up.
+        self.away = None
         self._lamps = {entity for spec in self.cfg.zones.values() for entity in spec["lamps"]}
         self._remember_lamps()
         self._listeners: list[Callable[[], None]] = []
@@ -261,6 +264,14 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
         if await self._plant_step(zone, spec):
             self._notify()
             return "plant"
+        if self.away_zone(zone):
+            # Nobody is at home and the away light plays with these lamps.
+            self._log_decision(zone, "wait", "away")
+            self._off_since.pop(zone, None)
+            self._soft.pop(zone, None)
+            self._end_night(zone)
+            self._notify()
+            return "away"
         if not self.enabled.get(zone, True):
             self._log_decision(zone, "disabled", "disabled")
             self._off_since.pop(zone, None)
@@ -1155,6 +1166,9 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
                     self._arm(plant[1])
                 self._notify()
                 return
+            if self._away_holds(entity):
+                self._notify()
+                return
             if state == "off" and caused:
                 await self._mark_adaptive_lighting([entity], False)
             elif state == "on" and not caused and entity in self.left_out and (
@@ -1280,25 +1294,4 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
             await self.store.async_save(self._snapshot())
 
     async def _mark_adaptive_lighting(self, lamps: list[str], manual: bool | str) -> None:
-        """Ask Adaptive Lighting not to adapt one attribute, or to take the lamp back.
-
-        ``manual`` is ``"color"``, ``"brightness"``, or True for both. False clears
-        every mark. A held color that is empty does not reach this method: there is
-        nothing to protect, and the call would force Adaptive Lighting to adapt.
-        Clearing happens only after the lamp is already off, so that service cannot
-        turn it back on. The switch's own settings are left alone.
-        """
-        if not lamps:
-            return
-        services = getattr(self.hass, "services", None)
-        has = getattr(services, "has_service", None)
-        if not callable(has) or not has("adaptive_lighting", "set_manual_control"):
-            return
-        try:
-            await services.async_call(
-                "adaptive_lighting",
-                "set_manual_control",
-                {"lights": list(lamps), "manual_control": manual},
-            )
-        except Exception:
-            return
+        await mark_adaptive_lighting(self.hass, lamps, manual)

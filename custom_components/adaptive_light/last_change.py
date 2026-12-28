@@ -17,6 +17,7 @@ WORDS = {
     "hours-ended": "hours_ended",
     "lamp-choice": "lamp_choice",
     "plant": "plant",
+    "away": "away",
 }
 BY_HAND = "by_hand"
 POWER = "power"
