@@ -182,3 +182,49 @@ def test_a_zone_without_night_auto_off_is_left_alone():
     night.clock.t += 60
     night.lamp("light.a", "on", {"brightness": 90}, call="cube")
     assert night.mgr._last_motion == before and night.mgr._night_hand == {}
+
+
+def _sensor(night, state):
+    night.home.states.set("binary_sensor.p", state)
+    night.tick(3)
+
+
+def test_a_sensor_coming_back_after_a_restart_is_not_a_movement():
+    """28.12.2026 02:19: Home Assistant restarted at night and the Sofa lamp came on by itself."""
+    for missing in ("unavailable", "unknown"):
+        night = Bedtime().held()
+        run(night.mgr.async_flush())
+        night.home.states.set("binary_sensor.p", missing)
+        night.start()
+        _sensor(night, "on")
+        night.tick(10)
+        assert night.lit() == [] and "hall" in night.mgr._night_hold
+
+
+def test_a_real_movement_after_the_restart_still_counts():
+    night = Bedtime().held()
+    run(night.mgr.async_flush())
+    night.home.states.set("binary_sensor.p", "unavailable")
+    night.start()
+    _sensor(night, "on")
+    _sensor(night, "off")
+    _sensor(night, "on")
+    night.tick(5)
+    assert night.lit() == ["light.a", "light.b"]
+
+
+def test_a_sensor_losing_its_connection_is_not_a_movement():
+    night = Bedtime().held()
+    for state in ("unavailable", "on", "unknown", "on"):
+        _sensor(night, state)
+    assert night.lit() == [] and "hall" in night.mgr._night_hold
+
+
+def test_somebody_who_came_while_the_sensor_was_away_counts():
+    night = Bedtime()
+    _sensor(night, "off")
+    before = night.mgr._last_motion["hall"]
+    _sensor(night, "unavailable")
+    assert night.mgr._last_motion["hall"] == before
+    _sensor(night, "on")
+    assert night.mgr._last_motion["hall"] > before

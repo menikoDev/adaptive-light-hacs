@@ -473,10 +473,16 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
 
 
     def _presence_changed(self) -> bool:
-        """True when a presence sensor changed state. The first reading is not a change, and a steady on is not one either."""
+        """True when a presence sensor changed state. The first reading is not a change, and a steady on is not one either.
+
+        A sensor without a reading is skipped. After a restart it comes back a few seconds
+        late, and that return is compared with its last reading, not taken for a movement.
+        """
         changed = False
         for spec in self.cfg.zones.values():
             for entity in spec["presence"]:
+                if getattr(self.hass.states.get(entity), "state", None) in (None, "unavailable", "unknown"):
+                    continue
                 on = self.is_on(entity)
                 previous = self._seen.get(entity)
                 self._seen[entity] = on
