@@ -141,6 +141,8 @@ The form called this group Night mode before 0.8.0.
 
 A separate window. It does not replace active hours. The switch defaults off, and off means the times do nothing. On, the from/to pair is one overnight window, 02:00 to 06:00 unless you change it. Inside that window the lamps turn off after the still period when no presence sensor changes state, in this zone or in any other zone. A sensor that stays on does not count. Any later state change starts the period again and turns the lamps back on.
 
+A light you ask for also starts the period again: a wall switch, an app, a remote, or another automation that turns a lamp on or sets its brightness or color. If the zone is already dark for the night, only the lamp you turned on stays on, for one still period after your last change; the other lamps wait for a presence sensor. Adaptive Lighting, the zone's own commands, and a lamp that only reports a slightly different value do not count.
+
 ![Night mode, from 2:00 AM until 6:00 AM, still for 60 minutes](docs/images/night-mode.png)
 
 ## Adaptive Lighting

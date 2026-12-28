@@ -46,7 +46,10 @@ class PlanMixin:
         if not self._in_active_hours(spec):
             return self._plan_after_hours(zone, spec, out)
         if zone in self._night_hold:
-            return {**out, "state": NIGHT_OFF}
+            wait = self._night_hand_wait(zone, spec)
+            if not lit or wait <= 0:
+                return {**out, "state": NIGHT_OFF}
+            return {**out, "state": PRESENT, "next": self._plan_times([(self.now() + wait, {lamp: 0 for lamp in lit})])}
         if zone in self._soft and not self.occupied(zone):
             soft = self._soft[zone]
             lamps = {lamp: level for lamp, level in soft["base"].items() if lamp in lit}
