@@ -24,6 +24,7 @@ from .model import Config
 from .night_light import (
     TRANSITION_S, WALL_SWITCH_LEVEL, dim_index, dim_level, next_stage, night_fields, night_light_on, steps_on, wall_switch,
 )
+from .plan import PlanMixin
 from .persistence import MANUAL_OFF_EPOCH, PersistedState
 from .sharing import SharingMixin
 from .sources import _reading, controller_outdoor  # noqa: F401
@@ -39,7 +40,7 @@ SIGNAL_S = 3.0
 HOURS_CHECK_MIN = 60
 
 
-class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, DecisionLogMixin, DoorMixin, LastChangeMixin):
+class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, DecisionLogMixin, DoorMixin, LastChangeMixin, PlanMixin):
     def __init__(self, hass, raw: dict, store=None, now: Callable[[], float] | None = None, local_now: Callable | None = None) -> None:
         self.hass = hass
         self.cfg = Config.from_dict(raw)
@@ -108,6 +109,12 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
     def _notify(self) -> None:
         for fn in list(self._listeners):
             fn()
+
+    def _notify_shared(self) -> None:
+        """Entries with the same lamps show a plan that depends on this one."""
+        for mgr in self._peers():
+            if mgr is not self and mgr._lamps & self._lamps:
+                mgr._notify()
 
     def is_on(self, entity: str) -> bool:
         state = self.hass.states.get(entity)
@@ -212,6 +219,8 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
             result = await self._apply_zone(zone)
             if zone in self.cfg.zones:
                 await self._handoff(zone)
+                if self._left_lit(zone):
+                    await self._apply_zone(zone)
             while self._again:
                 nxt = self._again.pop()
                 if nxt in self._apply_stack:
@@ -224,6 +233,7 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
         finally:
             self._apply_stack.clear()
             self._again.clear()
+            self._notify_shared()
 
     async def _apply_zone(self, zone: str) -> str:
         """Apply the presence rule. Only the owner calls the light service."""
@@ -336,7 +346,7 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
                 result = await self._soft_step(zone, spec)
             self._notify()
             return result
-        if command == "off" and reason == "timeout" and self._start_soft(zone, spec):
+        if command == "off" and reason in ("timeout", "hand-back") and self._start_soft(zone, spec):
             result = await self._soft_step(zone, spec)
             self._notify()
             return result
@@ -1094,6 +1104,7 @@ class AdaptiveLightManager(LampChoiceMixin, SharingMixin, ManualColorMixin, Deci
                     self._start_off_timer(entity)
                 elif entity in self._wall:
                     self._extend_wall(entity)
+            self._notify()
         radiation, _factor = controller_outdoor(self.hass)
         for zone, spec in self.cfg.zones.items():
             if entity in spec["presence"] or entity in (spec.get("lux"), spec.get("door")) or (radiation and entity == radiation):
