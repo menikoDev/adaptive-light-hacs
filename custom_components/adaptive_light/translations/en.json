@@ -682,6 +682,22 @@
           "presence": "Somebody came",
           "settings": "Settings changed"
         }
+      },
+      "plan": {
+        "name": "Next steps",
+        "state": {
+          "bright": "Bright enough",
+          "dimming": "Dimming",
+          "disabled": "Zone switched off",
+          "idle": "Nobody there",
+          "kept_off": "Kept off, switched off by hand",
+          "leaving": "Nobody there, off soon",
+          "night_off": "Off for the night",
+          "other_zone": "Another zone keeps it on",
+          "outside_hours": "Outside its hours",
+          "present": "Somebody is there",
+          "stays_on": "Stays on until switched off"
+        }
       }
     }
   },
