@@ -10,6 +10,7 @@ from .entity import AdaptiveEntity, zone_device
 from .lamp_choice import LastLampError
 
 IN_USE = "_in_use"
+PLANT = "_plant_light"
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -17,15 +18,16 @@ async def async_setup_entry(hass, entry, async_add_entities):
     # A lamp chosen in another zone already has its switch there.
     taken = {lamp for peer in mgr._peers() if peer is not mgr for _zone, lamp in peer.choice_lamps()}
     lamps = [LampInUse(mgr, zone, lamp) for zone, lamp in mgr.choice_lamps() if lamp not in taken]
-    _forget_old_lamps(hass, entry, {item.unique_id for item in lamps})
-    async_add_entities([ZoneEnabled(mgr, zone) for zone in mgr.cfg.zone_order] + lamps)
+    plants = [PlantLight(mgr, zone) for zone in mgr.plant_zones()]
+    _forget_old(hass, entry, {item.unique_id for item in lamps + plants})
+    async_add_entities([ZoneEnabled(mgr, zone) for zone in mgr.cfg.zone_order] + plants + lamps)
 
 
-def _forget_old_lamps(hass, entry, keep: set[str]) -> None:
-    """Remove the switches of lamps that are no longer chosen here."""
+def _forget_old(hass, entry, keep: set[str]) -> None:
+    """Remove the switches of lamps that are no longer chosen here, and of a plant light that is switched off in the settings."""
     registry = er.async_get(hass)
     for item in er.async_entries_for_config_entry(registry, entry.entry_id):
-        if item.domain == "switch" and item.unique_id.endswith(IN_USE) and item.unique_id not in keep:
+        if item.domain == "switch" and item.unique_id.endswith((IN_USE, PLANT)) and item.unique_id not in keep:
             registry.async_remove(item.entity_id)
 
 
@@ -53,6 +55,37 @@ class ZoneEnabled(AdaptiveEntity, SwitchEntity):
         self.mgr.cancel_timer(self._zone)
         await self.mgr.apply(self._zone)
         self.mgr._notify()
+
+
+class PlantLight(AdaptiveEntity, SwitchEntity):
+    """On: the lamps of the zone shine for a plant inside the plant hours."""
+
+    _attr_icon = "mdi:flower"
+
+    def __init__(self, mgr, zone: str) -> None:
+        super().__init__(mgr, "switch", f"{zone}{PLANT}", None, zone_device(mgr, zone))
+        self._attr_has_entity_name = True
+        self._attr_translation_key = "plant_light"
+        del self._attr_name
+        self._zone = zone
+
+    @property
+    def is_on(self) -> bool:
+        return self._zone in self.mgr.plant_on
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        spec = self.mgr.cfg.zones.get(self._zone) or {}
+        return {
+            "shining": self.mgr.plant_now(self._zone), "lamps": list(spec.get("lamps") or []),
+            "start": spec.get("plant_start"), "end": spec.get("plant_end"),
+        }
+
+    async def async_turn_on(self, **kwargs) -> None:
+        await self.mgr.set_plant(self._zone, True)
+
+    async def async_turn_off(self, **kwargs) -> None:
+        await self.mgr.set_plant(self._zone, False)
 
 
 class LampInUse(AdaptiveEntity, SwitchEntity):

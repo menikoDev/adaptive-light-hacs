@@ -109,7 +109,12 @@
           "step_percent": "Change per step, %",
           "step_interval": "Interval, s",
           "wall_switch": "Long mode",
-          "wall_timeout": "Long timeout, s"
+          "wall_timeout": "Long timeout, s",
+          "plant": "Plant light",
+          "plant_start": "From",
+          "plant_end": "Until",
+          "plant_brightness": "Brightness, %",
+          "plant_color_temp": "Color temperature, K"
         },
         "sections": {
           "color": {
@@ -299,6 +304,24 @@
             "data_description": {
               "respect_manual": "Off: the zone paints its own color over yours at once.",
               "remember_manual": "Off: the zone color comes back the next time the lamp turns on. On: your color comes back instead, until the next active hours start, the zone is switched off and on, or Home Assistant restarts."
+            }
+          },
+          "plant_light": {
+            "name": "Plant light",
+            "description": "Adds a switch “Plant light” to the zone. While that switch is on, all lamps of the zone shine inside these hours, whether somebody is there or not, also in a bright room and after a restart. A change by hand lasts 5 minutes, then the plant gets its light back. After the hours the zone works as usual.",
+            "data": {
+              "plant": "Plant light",
+              "plant_start": "From",
+              "plant_end": "Until",
+              "plant_brightness": "Brightness, %",
+              "plant_color_temp": "Color temperature, K"
+            },
+            "data_description": {
+              "plant": "On: the zone gets the switch. The light starts only when you turn that switch on. Off: the fields below do nothing.",
+              "plant_start": "Start of the light. Example: 09:00.",
+              "plant_end": "End of the light. A plant needs a dark night. Example: 19:00.",
+              "plant_brightness": "Percent of full brightness. Example: 100.",
+              "plant_color_temp": "Daylight is about 5000 to 6500. Example: 5000."
             }
           }
         },
@@ -435,7 +458,12 @@
           "step_percent": "Change per step, %",
           "step_interval": "Interval, s",
           "wall_switch": "Long mode",
-          "wall_timeout": "Long timeout, s"
+          "wall_timeout": "Long timeout, s",
+          "plant": "Plant light",
+          "plant_start": "From",
+          "plant_end": "Until",
+          "plant_brightness": "Brightness, %",
+          "plant_color_temp": "Color temperature, K"
         },
         "sections": {
           "color": {
@@ -626,6 +654,24 @@
               "respect_manual": "Off: the zone paints its own color over yours at once.",
               "remember_manual": "Off: the zone color comes back the next time the lamp turns on. On: your color comes back instead, until the next active hours start, the zone is switched off and on, or Home Assistant restarts."
             }
+          },
+          "plant_light": {
+            "name": "Plant light",
+            "description": "Adds a switch “Plant light” to the zone. While that switch is on, all lamps of the zone shine inside these hours, whether somebody is there or not, also in a bright room and after a restart. A change by hand lasts 5 minutes, then the plant gets its light back. After the hours the zone works as usual.",
+            "data": {
+              "plant": "Plant light",
+              "plant_start": "From",
+              "plant_end": "Until",
+              "plant_brightness": "Brightness, %",
+              "plant_color_temp": "Color temperature, K"
+            },
+            "data_description": {
+              "plant": "On: the zone gets the switch. The light starts only when you turn that switch on. Off: the fields below do nothing.",
+              "plant_start": "Start of the light. Example: 09:00.",
+              "plant_end": "End of the light. A plant needs a dark night. Example: 19:00.",
+              "plant_brightness": "Percent of full brightness. Example: 100.",
+              "plant_color_temp": "Daylight is about 5000 to 6500. Example: 5000."
+            }
           }
         },
         "data_description": {
@@ -680,7 +726,8 @@
           "nobody": "Nobody there",
           "power": "Power came back",
           "presence": "Somebody came",
-          "settings": "Settings changed"
+          "settings": "Settings changed",
+          "plant": "Plant light"
         }
       },
       "plan": {
@@ -696,8 +743,14 @@
           "other_zone": "Another zone keeps it on",
           "outside_hours": "Outside its hours",
           "present": "Somebody is there",
-          "stays_on": "Stays on until switched off"
+          "stays_on": "Stays on until switched off",
+          "plant": "Plant light is on"
         }
+      }
+    },
+    "switch": {
+      "plant_light": {
+        "name": "Plant light"
       }
     }
   },
